@@ -147,7 +147,9 @@ def notify_submission_published(submission):
         kind="submission_published",
         audience="participant",
         recipient=submission.email,
-        subject=_truncate_subject("Your submission has been published"),
+        subject=_truncate_subject(
+            f"[{conference.title}] Your submission has been published"
+        ),
         body=_render("submission_published.txt", context),
         submission=submission,
         dedupe_key=None,

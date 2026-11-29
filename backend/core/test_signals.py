@@ -9,7 +9,9 @@ from .models import Conference, Notification, ParticipantSubmission
 
 
 def wsc_conference():
-    return Conference.objects.get_or_create(slug="wsc2026-test")[0]
+    return Conference.objects.get_or_create(
+        slug="wsc2026-test", defaults={"title": "Winter School"}
+    )[0]
 
 
 def make_submission(**overrides):
@@ -43,10 +45,13 @@ class TestPublishEmailSignal(TestCase):
 
         self.assertEqual(len(mail.outbox), 1)
         message = mail.outbox[0]
-        self.assertEqual(message.subject, "Your submission has been published")
+        self.assertEqual(
+            message.subject, "[Winter School] Your submission has been published"
+        )
         self.assertEqual(message.to, ["jane@example.com"])
         self.assertIn("Jane Doe", message.body)
         self.assertIn("Numerical Methods", message.body)
+        self.assertIn("Winter School", message.body)
 
     def test_resaving_approved_submission_sends_no_email(self):
         submission = make_submission()
