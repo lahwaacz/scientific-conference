@@ -43,6 +43,14 @@ export function buildApiUrl(path) {
   if (!path) return API_BASE_URL;
   if (/^https?:\/\//i.test(path)) return path;
   const normalized = path.startsWith("/") ? path : `/${path}`;
+  // Never prepend the deployment base twice: callers may hand back an
+  // already-built URL (fetchWithAuth(buildApiUrl(...))). Dev hides the
+  // difference because its base is an absolute origin; the production base is
+  // a path prefix, so rebuilding yields "/conference/conference/api/..." and
+  // the SPA server answers 405 for the unsafe method instead of the backend.
+  if (API_BASE_URL && normalized.startsWith(`${API_BASE_URL}/api/`)) {
+    return normalized;
+  }
   const isGlobal = GLOBAL_API_PREFIXES.some(
     (p) => normalized === p.slice(0, -1) || normalized.startsWith(p)
   );

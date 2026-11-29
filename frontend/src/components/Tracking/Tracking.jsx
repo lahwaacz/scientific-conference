@@ -95,7 +95,11 @@ const formatDate = (iso) =>
 export default function Tracking() {
   const { trackingToken } = useParams();
   const info = useConferenceInfo();
-  const trackUrl = buildApiUrl(`/api/track/${trackingToken}/`);
+  // fetch() needs the fully built URL; fetchWithAuth builds it from the path
+  // itself, so writes must receive the bare path or the deployment base would
+  // be prepended twice.
+  const trackPath = `/api/track/${trackingToken}/`;
+  const trackUrl = buildApiUrl(trackPath);
 
   const [submission, setSubmission] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -239,7 +243,7 @@ export default function Tracking() {
     }
     setSaving(true);
     try {
-      const response = await fetchWithAuth(trackUrl, {
+      const response = await fetchWithAuth(trackPath, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ photo: null }),
@@ -284,12 +288,12 @@ export default function Tracking() {
           submitData.append(key, value);
         });
         submitData.append("photo", photo);
-        response = await fetchWithAuth(trackUrl, {
+        response = await fetchWithAuth(trackPath, {
           method: "PATCH",
           body: submitData,
         });
       } else {
-        response = await fetchWithAuth(trackUrl, {
+        response = await fetchWithAuth(trackPath, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(payload),

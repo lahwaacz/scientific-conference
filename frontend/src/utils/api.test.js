@@ -437,3 +437,52 @@ describe("buildApiUrl conference scoping", () => {
     });
   });
 });
+
+describe("deployment base is never prepended twice", () => {
+  // Production sets a path-prefix base ("/conference"), unlike dev's absolute
+  // origin. Rebuilding an already-built URL there used to yield
+  // "/conference/conference/api/...", which the SPA server answers with 405
+  // for unsafe methods instead of forwarding to the backend.
+  async function loadApiWithDeployedBase() {
+    vi.resetModules();
+    window.__APP_CONFIG__ = {
+      basePath: "/conference/",
+      apiBase: "/conference",
+    };
+    window.location.pathname = "/conference/wsc2026/";
+    const slugModule = await import("./conferenceSlug");
+    slugModule.initConferenceSlug();
+    api = await import("./api");
+  }
+
+  beforeEach(async () => loadApiWithDeployedBase());
+
+  afterEach(() => {
+    delete window.__APP_CONFIG__;
+  });
+
+  test("buildApiUrl is idempotent for an already-built API URL", () => {
+    const built = api.buildApiUrl("/api/track/tok123/");
+
+    expect(built).toBe("/conference/api/wsc2026/track/tok123/");
+    expect(api.buildApiUrl(built)).toBe(built);
+  });
+
+  test("fetchWithAuth keeps an already-built URL single-prefixed", async () => {
+    globalThis.fetch = vi.fn().mockResolvedValue({ ok: true, status: 200 });
+
+    await api.fetchWithAuth(api.buildApiUrl("/api/track/tok123/"), {
+      method: "PATCH",
+    });
+
+    expect(globalThis.fetch.mock.calls[0][0]).toBe(
+      "/conference/api/wsc2026/track/tok123/"
+    );
+  });
+
+  test("a bare API path still gets the deployment base and the slug", () => {
+    expect(api.buildApiUrl("/api/track/tok123/")).toBe(
+      "/conference/api/wsc2026/track/tok123/"
+    );
+  });
+});
