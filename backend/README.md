@@ -92,9 +92,11 @@ these environment variables:
 
 - `NOTIFICATIONS_DELIVERY` (default: `inline` when `DJANGO_DEBUG=True`, otherwise `outbox`) — `outbox` leaves each message for the drain process (`python manage.py send_pending_notifications --loop`); `inline` sends it after the database transaction commits, inside the request.
 - `MAIL_BACKEND` (default: the console backend when `DJANGO_DEBUG=True`, otherwise the SMTP backend) — mail backend path override.
-- `EMAIL_HOST` (default `localhost`), `EMAIL_PORT` (default `25`), `EMAIL_HOST_USER` (empty), `EMAIL_HOST_PASSWORD` (empty), `EMAIL_USE_TLS` (default `False`), `EMAIL_TIMEOUT` (default `10`) — the SMTP connection.
+- `EMAIL_HOST` (default `localhost`), `EMAIL_PORT` (default `25`), `EMAIL_HOST_USER` (empty), `EMAIL_HOST_PASSWORD` (empty), `EMAIL_USE_TLS` (default `False`; enables STARTTLS, with no implicit-SSL mode), `EMAIL_TIMEOUT` (default `10`) — the SMTP connection.
 - `DEFAULT_FROM_EMAIL` (default `noreply@conference.local`) — sender address of every message.
 - `PUBLIC_BASE_URL` (default `http://localhost:3000/`) — public SPA root used to build the tracking link inside e-mails.
+
+The production image ships the `certifi` CA bundle and exports `SSL_CERT_FILE=/app/certifi.pem`, so SMTP STARTTLS verifies public certificate chains without a system CA package. For a private SMTP CA, override `SSL_CERT_FILE` with a readable PEM containing the private root plus the public roots, and mount it into both the web and drain containers. `EMAIL_USE_TLS` enables STARTTLS, not implicit TLS: use port 25 or 587, not 465.
 
 Local development needs no drain process: with `DJANGO_DEBUG=True` the mode is
 `inline`, so mail is printed to the server console as soon as the row commits.

@@ -183,12 +183,14 @@ Django 6.1 configures mail through the `MAILERS` setting; the deployment only ev
 | `EMAIL_PORT` | `25` | SMTP server port. |
 | `EMAIL_HOST_USER` | (empty) | SMTP username; passed to the backend only when set. |
 | `EMAIL_HOST_PASSWORD` | (empty) | SMTP password; passed to the backend only when set. |
-| `EMAIL_USE_TLS` | `False` | Use TLS for the SMTP connection. |
+| `EMAIL_USE_TLS` | `False` | Enable STARTTLS for the SMTP connection. There is no implicit-SSL mode; use the STARTTLS port (typically 25 or 587), not 465. |
 | `EMAIL_TIMEOUT` | `10` | SMTP timeout in seconds. |
 | `DEFAULT_FROM_EMAIL` | `noreply@conference.local` | Sender address of every outgoing message. |
 | `PUBLIC_BASE_URL` | `http://localhost:3000/` | Public SPA root **including** the deployment subpath (for example `https://mmg-webapps.fjfi.cvut.cz/conference/`); used to build the tracking link inside e-mails. |
 
 In production, set `PUBLIC_BASE_URL` to the public SPA root **including** the deployment subpath — `https://mmg-webapps.fjfi.cvut.cz/conference/` in the reference deployment — or the tracking links inside e-mails point at the wrong address.
+
+The backend image ships the `certifi` CA bundle and exports `SSL_CERT_FILE=/app/certifi.pem`; SMTP STARTTLS therefore verifies public certificate chains without a system `ca-certificates` package. To trust a private SMTP CA, override `SSL_CERT_FILE` with a readable PEM that contains the private root together with the public roots (concatenate it with the certifi bundle, or include both), mount it into **both** the web and drain containers, and keep the same value in their environments. `EMAIL_USE_TLS` means STARTTLS only; there is no implicit-SSL setting, so point it at the STARTTLS port (typically 25 or 587) rather than the implicit-TLS port 465.
 
 ### Operations
 
