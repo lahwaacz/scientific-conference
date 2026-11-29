@@ -5,6 +5,7 @@ import traceback
 
 from dj_rest_auth.jwt_auth import JWTCookieAuthentication
 from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db import transaction
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils.functional import cached_property
@@ -21,6 +22,8 @@ from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
+
+from core.notifications import notify_submission_received, notify_submission_updated
 
 from .models import (
     Abstract,
@@ -669,7 +672,9 @@ class SubmissionCreateView(ConferenceScopedMixin, generics.CreateAPIView):
             raise ValidationError(
                 {"detail": "Registration is not open for this conference."}
             )
-        serializer.save(conference=self.conference)
+        with transaction.atomic():
+            submission = serializer.save(conference=self.conference)
+            notify_submission_received(submission)
 
 
 class SubmissionTrackingView(ConferenceScopedMixin, generics.RetrieveUpdateAPIView):
@@ -702,7 +707,12 @@ class SubmissionTrackingView(ConferenceScopedMixin, generics.RetrieveUpdateAPIVi
             raise PermissionDenied(
                 "This submission has been rejected and can no longer be edited."
             )
-        return super().patch(request, *args, **kwargs)
+        was_approved = submission.status == "approved"
+        with transaction.atomic():
+            response = super().patch(request, *args, **kwargs)
+            if response.status_code == 200:
+                notify_submission_updated(self.get_object(), was_approved)
+        return response
 
 
 class SubmissionListView(ConferenceScopedMixin, generics.ListAPIView):

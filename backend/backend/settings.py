@@ -107,6 +107,7 @@ DATABASES = {
     "default": {
         "ENGINE": "django.db.backends.sqlite3",
         "NAME": os.getenv("DJANGO_DB_PATH", BASE_DIR / "db.sqlite3"),
+        "OPTIONS": {"timeout": 20},
     }
 }
 
@@ -274,8 +275,51 @@ LOGIN_REDIRECT_URL = FRONTEND_ROOT
 ACCOUNT_LOGOUT_REDIRECT_URL = FRONTEND_ROOT
 
 
-EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"
-DEFAULT_FROM_EMAIL = "noreply@conference.local"
+# Mail goes through Django's MAILERS configuration; the individual EMAIL_*
+# settings are deprecated and scheduled for removal in Django 2028. Development
+# prints messages to the console, production uses the deployment's SMTP server.
+# The env var names remain the familiar EMAIL_* ones; only the Django-level
+# shape changed.
+MAIL_BACKEND = os.getenv("MAIL_BACKEND") or (
+    "django.core.mail.backends.console.EmailBackend"
+    if DEBUG
+    else "django.core.mail.backends.smtp.EmailBackend"
+)
+_mailer_options: dict[str, object] = {}
+if "smtp" in MAIL_BACKEND.lower():
+    _mailer_options = {
+        "host": os.getenv("EMAIL_HOST", "localhost"),
+        "port": int(os.getenv("EMAIL_PORT", "25")),
+        "timeout": int(os.getenv("EMAIL_TIMEOUT", "10")),
+        "use_tls": os.getenv("EMAIL_USE_TLS", "False").lower() == "true",
+    }
+    _mail_username = os.getenv("EMAIL_HOST_USER", "")
+    if _mail_username:
+        _mailer_options["username"] = _mail_username
+    _mail_password = os.getenv("EMAIL_HOST_PASSWORD", "")
+    if _mail_password:
+        _mailer_options["password"] = _mail_password
+
+MAILERS = {
+    "default": {
+        "BACKEND": MAIL_BACKEND,
+        **({"OPTIONS": _mailer_options} if _mailer_options else {}),
+    }
+}
+DEFAULT_FROM_EMAIL = os.getenv("DEFAULT_FROM_EMAIL", "noreply@conference.local")
+
+# Absolute public SPA root used to build tracking links inside emails.
+PUBLIC_BASE_URL = (
+    os.getenv("PUBLIC_BASE_URL", "http://localhost:3000/").rstrip("/") + "/"
+)
+
+# Notification delivery: "inline" sends after commit inside the request,
+# "outbox" leaves the row for the scheduled drain command.
+NOTIFICATIONS_DELIVERY = os.getenv("NOTIFICATIONS_DELIVERY") or (
+    "inline" if DEBUG else "outbox"
+)
+if NOTIFICATIONS_DELIVERY not in {"inline", "outbox"}:
+    raise ImproperlyConfigured("NOTIFICATIONS_DELIVERY must be 'inline' or 'outbox'")
 
 
 # CORS settings

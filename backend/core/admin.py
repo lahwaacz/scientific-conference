@@ -6,6 +6,9 @@ from django.db import transaction
 from django.http import HttpResponseRedirect
 from django.template.response import TemplateResponse
 from django.urls import path, reverse
+from django.utils import timezone
+
+from core.notifications import dispatch
 
 from .importing import (
     ImportFileError,
@@ -29,6 +32,7 @@ from .models import (
     ConferenceManagers,
     HikingRoute,
     HikingStop,
+    Notification,
     Participant,
     ParticipantSubmission,
     Person,
@@ -87,6 +91,47 @@ class ConferenceManagersAdmin(SuperuserOnlyAdminMixin, admin.ModelAdmin):
     autocomplete_fields = ("user",)
     list_select_related = ("conference", "user")
     ordering = ("conference__slug", "user__username")
+
+
+@admin.register(Notification)
+class NotificationAdmin(SuperuserOnlyAdminMixin, admin.ModelAdmin):
+    # Read-only inspection surface for queued/sent mail; a superuser can
+    # requeue pending/failed rows for delivery. "sending" rows hold a lease,
+    # while retrying rows already have a future delivery attempt scheduled.
+    list_display = (
+        "created_at",
+        "kind",
+        "audience",
+        "recipient",
+        "conference",
+        "status",
+        "attempts",
+    )
+    list_filter = ("kind", "audience", "status", "conference")
+    search_fields = ("recipient", "subject", "body")
+    readonly_fields = [f.name for f in Notification._meta.fields]
+    actions = ["resend"]
+
+    def has_add_permission(self, request):
+        return False
+
+    @admin.action(description="Queue pending or failed notifications for delivery")
+    def resend(self, request, queryset):
+        rows = queryset.filter(status__in=("pending", "failed"))
+        notification_ids = list(rows.values_list("pk", flat=True))
+        count = rows.update(
+            status="pending",
+            next_attempt_at=timezone.now(),
+            lease_token=None,
+            lease_expires_at=None,
+        )
+        for notification_id in notification_ids:
+            dispatch(notification_id)
+        self.message_user(
+            request,
+            f"Queued {count} notification(s) for delivery.",
+            messages.SUCCESS,
+        )
 
 
 @admin.register(Conference)
