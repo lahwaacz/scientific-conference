@@ -57,6 +57,14 @@ COPY --from=builder --chown=nonroot:nonroot /app /app
 # place executables in the environment at the front of the path
 ENV PATH="/app/.venv/bin:$PATH"
 
+# Python's ssl module uses OpenSSL's default paths, not certifi.
+# Link the certifi bundle to a stable path and make it the default trust store.
+RUN ln -s "$(python -c 'import certifi; print(certifi.where())')" /app/certifi.pem
+ENV SSL_CERT_FILE=/app/certifi.pem
+
+# fail the build if the interpreter cannot load the trust store
+RUN python -c "import ssl; assert ssl.create_default_context().get_ca_certs()"
+
 # keeps Python from buffering stdout and stderr to avoid situations where
 # the application crashes without emitting any logs due to buffering.
 ENV PYTHONUNBUFFERED=1

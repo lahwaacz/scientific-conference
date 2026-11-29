@@ -916,6 +916,7 @@ name = "scientific-conference-backend"
 version = "0.1.0"
 source = { virtual = "." }
 dependencies = [
+    { name = "certifi" },
     { name = "dj-rest-auth", extra = ["with-social"] },
     { name = "django" },
     { name = "django-allauth", extra = ["socialaccount"] },
@@ -939,6 +940,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "certifi", specifier = ">=2026.10.19" },
     { name = "dj-rest-auth", extras = ["with-social"], specifier = ">=7.2,<8" },
     { name = "django", specifier = ">=6.1,<7" },
     { name = "django-allauth", extras = ["socialaccount"], specifier = ">=65.20,<66" },
