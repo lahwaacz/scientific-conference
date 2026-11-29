@@ -85,9 +85,9 @@ At least one method must be enabled; the server refuses to start otherwise. See 
 
 ### Mail and notification environment variables
 
-Participant confirmation e-mails are stored in the `Notification` table and
-delivered by a long-running drain process; there is no broker and no worker
-framework. See `docs/deployment.md` for the drain setup. The backend reads
+Participant confirmation and publication e-mails are stored in the
+`Notification` table and delivered by a long-running drain process; there is
+no broker and no worker framework. See `docs/deployment.md` for the drain setup. The backend reads
 these environment variables:
 
 - `NOTIFICATIONS_DELIVERY` (default: `inline` when `DJANGO_DEBUG=True`, otherwise `outbox`) — `outbox` leaves each message for the drain process (`python manage.py send_pending_notifications --loop`); `inline` sends it after the database transaction commits, inside the request.

@@ -874,6 +874,7 @@ class Notification(models.Model):
     KIND_CHOICES = [
         ("submission_received", "Submission received"),
         ("submission_updated", "Submission updated"),
+        ("submission_published", "Submission published"),
     ]
     AUDIENCE_CHOICES = [
         ("participant", "Participant"),

@@ -1,0 +1,5 @@
+Hello {{ submission.name }},
+
+Your submission "{{ submission.abstract_title|default:"Untitled submission" }}" has been published successfully.
+
+Thank you for your participation.

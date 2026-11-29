@@ -102,7 +102,7 @@ If GitLab becomes unavailable, re-enable the variable and restart the backend to
 
 ## Email and Notification Delivery
 
-Participant confirmation e-mails — the message a participant receives after submitting through the public registration form, and the confirmation sent after they edit their submission through the tracking link — are written to a `Notification` row in the database. Every message is recorded on that row (status, attempts, next attempt time, last error), so nothing is lost when the mail server or the drain process is unavailable.
+Participant confirmation e-mails — the message a participant receives after submitting through the public registration form, the confirmation sent after they edit their submission through the tracking link, and the publication confirmation — are written to a `Notification` row in the database. Every message is recorded on that row (status, attempts, next attempt time, last error), so nothing is lost when the mail server or the drain process is unavailable.
 
 Delivery runs in one of two modes, selected with `NOTIFICATIONS_DELIVERY`:
 
@@ -212,7 +212,7 @@ Stopping the drain loses nothing: unsent rows remain in SQLite and are sent by t
 
 ### The Publish E-mail
 
-The existing publish e-mail (`core/signals.py`, sent when a submission is approved) is still sent synchronously by the web process, so it does not depend on the delivery mode or the drain process. It now really uses SMTP in production — previously the backend always printed mail to the console — so an unavailable mail server can fail the publish action; retry the publish after the mail server is fixed.
+The publish e-mail (`core/signals.py`) is a `Notification` row (`kind=submission_published`, participant only) created when a submission transitions to `approved`. It follows `NOTIFICATIONS_DELIVERY` and the same retry and resend rules as the other notifications, and every transition to `approved` creates a new row (including re-publication after an edit). Publishing no longer depends on the mail server: an SMTP outage leaves the row `pending` or `retrying` instead of failing the publish action.
 
 ## Upgrades and Backups
 

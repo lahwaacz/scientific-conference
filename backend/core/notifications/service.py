@@ -133,6 +133,27 @@ def notify_submission_received(submission):
         )
 
 
+def notify_submission_published(submission):
+    if not submission.email:
+        return
+
+    conference = submission.conference
+    context = {
+        "conference": conference,
+        "submission": submission,
+    }
+    _create(
+        conference=conference,
+        kind="submission_published",
+        audience="participant",
+        recipient=submission.email,
+        subject=_truncate_subject("Your submission has been published"),
+        body=_render("submission_published.txt", context),
+        submission=submission,
+        dedupe_key=None,
+    )
+
+
 def notify_submission_updated(submission, was_approved):
     if not submission.email:
         return

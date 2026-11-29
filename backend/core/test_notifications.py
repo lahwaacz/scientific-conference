@@ -266,8 +266,9 @@ class TestSubmissionUpdated:
         wsc.info_desk_email = INFO_DESK_EMAIL
         wsc.save()
         submission = make_submission(wsc)
-        submission.publish()
-        assert len(mail.outbox) == 1  # the existing publish signal mail
+        with capture_on_commit_callbacks():
+            submission.publish()
+        assert len(mail.outbox) == 1  # the queued publication mail
         mail.outbox.clear()
 
         with capture_on_commit_callbacks():
@@ -579,6 +580,24 @@ class TestOutboxMode:
         assert len(mail.outbox) == 1
         assert "Delivered 1" in out.getvalue()
 
+    def test_publish_leaves_a_pending_row_for_the_command(self, wsc, settings):
+        settings.NOTIFICATIONS_DELIVERY = "outbox"
+        submission = make_submission(wsc)
+
+        with capture_on_commit_callbacks():
+            submission.publish()
+
+        notification = Notification.objects.get(kind="submission_published")
+        assert notification.status == "pending"
+        assert len(mail.outbox) == 0
+
+        out = StringIO()
+        call_command("send_pending_notifications", stdout=out)
+
+        notification.refresh_from_db()
+        assert notification.status == "sent"
+        assert len(mail.outbox) == 1
+
 
 class TestInlineFailureIsolation:
     def setup_method(self):
@@ -592,6 +611,23 @@ class TestInlineFailureIsolation:
 
         assert response.status_code == 201
         notification = Notification.objects.get(conference=wsc)
+        assert notification.status == "retrying"
+        assert notification.attempts == 1
+        assert "smtp connection lost" in notification.last_error
+        assert len(mail.outbox) == 0
+
+    def test_publish_survives_mail_failure_and_schedules_a_retry(
+        self, wsc, monkeypatch
+    ):
+        submission = make_submission(wsc)
+        monkeypatch.setattr(EmailMessage, "send", _raise_mail_error)
+
+        with capture_on_commit_callbacks():
+            submission.publish()
+
+        submission.refresh_from_db()
+        assert submission.status == "approved"
+        notification = Notification.objects.get(kind="submission_published")
         assert notification.status == "retrying"
         assert notification.attempts == 1
         assert "smtp connection lost" in notification.last_error

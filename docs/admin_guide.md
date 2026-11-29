@@ -363,21 +363,22 @@ Each submission also carries a `linked_user` field, visible in the Django admini
 
 ### Automatic E-mail Notifications
 
-The website sends confirmation e-mails automatically on two participant actions:
+The website sends these automatic e-mails:
 
 - **Registration.** When a participant completes the public registration form successfully, they receive a confirmation e-mail with their participant reference and their personal tracking link. The e-mail asks them to keep the link and not share it, because the link is the only access to their submission (see **Participant Tracking Links and Self-Service Edits** above). The message lists the arrival and departure dates only while the conference collects them; otherwise it omits them.
 - **Self-service edit.** Every successful edit through the tracking page's **Edit submission** form sends a second confirmation e-mail. When the edited submission had already been published, the e-mail states that the submission has gone back to review and that the previously published version stays online until an organizer publishes the changes again.
+- **Publication.** When an organizer publishes a submission, or publishes it again after a participant edit, the participant receives a publication confirmation. It is recorded as **Submission published** and follows the same delivery and retry rules as the other messages.
 
-The conference information desk receives its own short copy of both events. The copy goes to the **Information Desk Email** address of the conference, edited in the **Footer** subsection of **Edit Web Info** (see the **Footer Subsection** in **Edit Website Information**). It carries a short summary of the submission (the reference, the participant's name and e-mail, the submission title, and, while collected, the arrival and departure dates), but it deliberately does not contain the participant's tracking link, so the shared mailbox cannot edit submissions. When no information desk address is configured, no copy is sent.
+The conference information desk receives its own short copy of the registration and self-service edit events. The copy goes to the **Information Desk Email** address of the conference, edited in the **Footer** subsection of **Edit Web Info** (see the **Footer Subsection** in **Edit Website Information**). It carries a short summary of the submission (the reference, the participant's name and e-mail, the submission title, and, while collected, the arrival and departure dates), but it deliberately does not contain the participant's tracking link, so the shared mailbox cannot edit submissions. When no information desk address is configured, no copy is sent.
 
-Nothing else is e-mailed automatically. There are no rejection notices, no schedule-change messages, no reminders, and no digest e-mails. Rejecting a registration does not send an e-mail; the optional rejection message stays on the tracking page (see **Reject a Registration**). Organizer edits in **Edit Participants and Abstracts** and the CSV import (see **Import Pre-Registered Participants** below) never trigger these e-mails either. The publication e-mail remains a separate mechanism: every transition of a submission into the published state sends it, including re-publication after a participant edit.
+Nothing else is e-mailed automatically. There are no rejection notices, no schedule-change messages, no reminders, and no digest e-mails. Rejecting a registration does not send an e-mail; the optional rejection message stays on the tracking page (see **Reject a Registration**). Organizer edits in **Edit Participants and Abstracts** and the CSV import (see **Import Pre-Registered Participants** below) never trigger these e-mails either. The publication e-mail is queued through the same mechanism and recorded as **Submission published**; every transition of a submission into the published state creates it, including re-publication after a participant edit.
 
 Every outgoing message is recorded before it is sent, and the record survives outages. The records are inspected in the Django administration, not in the conference admin panel:
 
 1. Open the Django administration at `<root>admin/` (for example, `https://mmg-webapps.fjfi.cvut.cz/conference/admin/`) and sign in with a superuser account.
 2. Open **Notifications**.
 
-The list shows the creation time, the kind (submission received or submission updated), the audience (participant or organizer), the recipient, the conference, the status, and the number of send attempts for each message. The list can be filtered by kind, audience, status, and conference, and searched by recipient, subject, and body. The records are read-only: messages cannot be composed or edited here.
+The list shows the creation time, the kind (submission received, submission updated, or submission published), the audience (participant or organizer), the recipient, the conference, the status, and the number of send attempts for each message. The list can be filtered by kind, audience, status, and conference, and searched by recipient, subject, and body. The records are read-only: messages cannot be composed or edited here.
 
 A message that was never delivered can be queued again. Select its row and use the **Queue pending or failed notifications for delivery** action. The action re-queues only rows with status **Pending** or **Failed** and reports how many were queued; in the default (`outbox`) mode the drain process sends them on its next pass.
 
@@ -402,7 +403,7 @@ When a participant reports that a confirmation e-mail never arrived:
 4. Rows that stay **Sending** or **Retrying** need no manual intervention: a **Sending** row whose lease expired is returned to **Retrying** by the next delivery run, and a **Retrying** row is attempted again when its scheduled time arrives. Never run the command and the re-queue action at the same time for the same rows.
 5. When the status stays **Failed** after a re-queue, or when many rows are **Failed** at once, the mail server or the configured sender address (`DEFAULT_FROM_EMAIL`) is misconfigured. This is a deployment problem that the admin panel cannot fix; see the deployment guide. Nothing is lost meanwhile: the messages stay stored and can be re-queued once mail works again.
 
-> **Warning:** Production now really sends e-mail, and the publication e-mail is still sent directly inside the publish action, not through the notification outbox. When the mail server is unavailable, the **Publish** action itself fails with an error and the submission stays unpublished. Retry the publish action once mail works again; the publication e-mail is then sent together with the successful publish.
+> **Note:** Publication e-mails are queued like the other notifications. Publishing therefore succeeds even when the mail server is unavailable; the **Submission published** row is retried, and can be re-queued from **Notifications** if it ends **Failed**. In production this means the participant may receive the publication confirmation after a short delay.
 
 ### Import Pre-Registered Participants
 
