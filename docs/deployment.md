@@ -100,6 +100,118 @@ Password sign-in remains usable for testing and demo deployments and as a break-
 
 If GitLab becomes unavailable, re-enable the variable and restart the backend to restore password sign-in; the passwords of existing local accounts keep working.
 
+## Email and Notification Delivery
+
+Participant confirmation e-mails — the message a participant receives after submitting through the public registration form, and the confirmation sent after they edit their submission through the tracking link — are written to a `Notification` row in the database. Every message is recorded on that row (status, attempts, next attempt time, last error), so nothing is lost when the mail server or the drain process is unavailable.
+
+Delivery runs in one of two modes, selected with `NOTIFICATIONS_DELIVERY`:
+
+- `outbox` (the production default, and the default whenever `DJANGO_DEBUG=False`) — the web process only writes the row; a long-running drain process sends it. This adds no mail latency to the request, and retries and the backlog live in the database.
+- `inline` (the development default) — the row is written and the send is attempted after the database transaction commits, inside the request. This is convenient for local development and end-to-end tests because no drain process is needed, but it adds SMTP latency to the response and does not retry failed sends; failures stay `retrying` until a drain runs.
+
+Neither mode needs Redis or a broker. The `outbox` mode needs one extra long-running process (the drain); `inline` needs none.
+
+### Long-Running Drain
+
+Run the **same backend image** as a second, long-lived process; do not build a second image. Override the image entrypoint (`--entrypoint python`): the default entrypoint runs `collectstatic` and `migrate`, which belong to the web container.
+
+```sh
+docker run -d --restart unless-stopped \
+  --env-file /srv/conference/backend.env \
+  -v /srv/conference/data:/data \
+  --entrypoint python ghcr.io/<org>/scientific-conference-backend:latest \
+  manage.py send_pending_notifications --loop --interval 60 \
+  --limit 500 --max-seconds 50
+```
+
+The process drains due rows, sleeps `interval` seconds, and repeats. `--max-seconds` stops a batch before the next send once its budget is spent (a single send can still outlast it), and `--limit` bounds a batch by count. Stopping it with SIGTERM or Ctrl-C is safe: unclaimed queued rows remain `pending` or `retrying`, and a row caught in `sending` is reclaimed after its two-minute lease.
+
+On Kubernetes, the same command as a Deployment (no Service and no port):
+
+```yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: conference-drain
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels: { app: conference-drain }
+  template:
+    metadata:
+      labels: { app: conference-drain }
+    spec:
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: drain
+          image: ghcr.io/<org>/scientific-conference-backend:latest
+          command: ["python", "manage.py", "send_pending_notifications",
+                    "--loop", "--interval", "60", "--limit", "500",
+                    "--max-seconds", "50"]
+          env:
+            - name: DJANGO_DB_PATH
+              value: /data/db.sqlite3
+          envFrom: [{ secretRef: { name: conference-backend-env } }]
+          volumeMounts:
+            - name: data
+              mountPath: /data
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: conference-data
+```
+
+Mount the same SQLite volume the web Deployment uses at `DJANGO_DB_PATH` (shown as `/data`); without it the process opens a container-local database and never sees the web process's rows. WAL needs local storage, so keep this pod on the web pod's node (`nodeAffinity`, or a `hostPath` volume) rather than mounting a network filesystem. Run one replica: the claim keeps one owner per active lease, but a send that outlives its two-minute lease can be retried (delivery is at-least-once), and a single SQLite volume — plus `Recreate` on rollout — is the practical constraint.
+
+A single pass remains available for debugging: `python manage.py send_pending_notifications` without `--loop`.
+
+### SQLite Concurrency
+
+The SQLite database file at `DJANGO_DB_PATH` must be on a local volume shared by the web container and the drain run. The backend enables WAL journaling and a 20-second busy timeout on every connection, so the web process and the drain can write at the same time. WAL is not reliable on some network filesystems, so keep the database file on local storage.
+
+### Environment Variables
+
+Django 6.1 configures mail through the `MAILERS` setting; the deployment only ever sets environment variables, never Django settings. `EMAIL_BACKEND` is not a Django setting here — it no longer exists once `MAILERS` is configured. `MAIL_BACKEND` is the environment variable that overrides the backend path.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `NOTIFICATIONS_DELIVERY` | `inline` when `DJANGO_DEBUG=True`, otherwise `outbox` | Delivery mode: `outbox` (long-running drain) or `inline` (send inside the request). Only these two values are accepted; anything else stops the backend at startup. |
+| `MAIL_BACKEND` | `django.core.mail.backends.console.EmailBackend` when `DJANGO_DEBUG=True`, otherwise `django.core.mail.backends.smtp.EmailBackend` | Mail backend path override. |
+| `EMAIL_HOST` | `localhost` | SMTP server hostname. |
+| `EMAIL_PORT` | `25` | SMTP server port. |
+| `EMAIL_HOST_USER` | (empty) | SMTP username; passed to the backend only when set. |
+| `EMAIL_HOST_PASSWORD` | (empty) | SMTP password; passed to the backend only when set. |
+| `EMAIL_USE_TLS` | `False` | Use TLS for the SMTP connection. |
+| `EMAIL_TIMEOUT` | `10` | SMTP timeout in seconds. |
+| `DEFAULT_FROM_EMAIL` | `noreply@conference.local` | Sender address of every outgoing message. |
+| `PUBLIC_BASE_URL` | `http://localhost:3000/` | Public SPA root **including** the deployment subpath (for example `https://mmg-webapps.fjfi.cvut.cz/conference/`); used to build the tracking link inside e-mails. |
+
+In production, set `PUBLIC_BASE_URL` to the public SPA root **including** the deployment subpath — `https://mmg-webapps.fjfi.cvut.cz/conference/` in the reference deployment — or the tracking links inside e-mails point at the wrong address.
+
+### Operations
+
+If the drain process is down or the mail server is unavailable, submissions keep working: the web process still writes `Notification` rows, which stay `pending`. After fixing the problem, drain the backlog from the backend container:
+
+```bash
+python manage.py send_pending_notifications
+```
+
+The command accepts `--dry-run` (report what is due without sending), `--limit` (default `500`), `--max-seconds` (default `50`), and the long-running flags `--loop` and `--interval` (default `60`). It sends only rows that are `pending` or `retrying` and due; `sent`, `skipped`, and terminal `failed` rows are never touched automatically. Rows left in `sending` when a process dies are recovered by the lease: after two minutes the next pass returns them to `retrying`. It is safe to run repeatedly.
+
+Each message gets three attempts in its initial delivery cycle. A failed attempt schedules the next one after 60 seconds, then 120 seconds; the third failure is terminal `failed` and waits for a manual resend from the administration, which grants one further attempt (see the admin guide). A quick health check is the Django administration's Notifications page (superusers only).
+
+A message can be delivered twice if the process dies after the mail server accepted it but before the `sent` state was stored: the lease lets the next pass send it again. Delivery is at-least-once, not exactly-once.
+
+### Rollback
+
+Stopping the drain loses nothing: unsent rows remain in SQLite and are sent by the next start. Rolling back the image requires restoring the pre-migration database backup, as with any migration, because `Notification` arrived with a migration.
+
+### The Publish E-mail
+
+The existing publish e-mail (`core/signals.py`, sent when a submission is approved) is still sent synchronously by the web process, so it does not depend on the delivery mode or the drain process. It now really uses SMTP in production — previously the backend always printed mail to the console — so an unavailable mail server can fail the publish action; retry the publish after the mail server is fixed.
+
 ## Upgrades and Backups
 
 The backend entrypoint applies `manage.py migrate` every time the container starts. A new image therefore upgrades the database automatically, and an older image started against an already-upgraded database can fail: migrations may remove tables or columns that the old code still queries.

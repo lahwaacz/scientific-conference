@@ -83,6 +83,25 @@ Administrators sign in with the university GitLab account or, when enabled, with
 
 At least one method must be enabled; the server refuses to start otherwise. See `docs/deployment.md` for the full deployment procedure (application registration, rollout order, emergency access).
 
+### Mail and notification environment variables
+
+Participant confirmation e-mails are stored in the `Notification` table and
+delivered by a long-running drain process; there is no broker and no worker
+framework. See `docs/deployment.md` for the drain setup. The backend reads
+these environment variables:
+
+- `NOTIFICATIONS_DELIVERY` (default: `inline` when `DJANGO_DEBUG=True`, otherwise `outbox`) — `outbox` leaves each message for the drain process (`python manage.py send_pending_notifications --loop`); `inline` sends it after the database transaction commits, inside the request.
+- `MAIL_BACKEND` (default: the console backend when `DJANGO_DEBUG=True`, otherwise the SMTP backend) — mail backend path override.
+- `EMAIL_HOST` (default `localhost`), `EMAIL_PORT` (default `25`), `EMAIL_HOST_USER` (empty), `EMAIL_HOST_PASSWORD` (empty), `EMAIL_USE_TLS` (default `False`), `EMAIL_TIMEOUT` (default `10`) — the SMTP connection.
+- `DEFAULT_FROM_EMAIL` (default `noreply@conference.local`) — sender address of every message.
+- `PUBLIC_BASE_URL` (default `http://localhost:3000/`) — public SPA root used to build the tracking link inside e-mails.
+
+Local development needs no drain process: with `DJANGO_DEBUG=True` the mode is
+`inline`, so mail is printed to the server console as soon as the row commits.
+Inline delivery does not retry failed sends; the outbox command is the retry
+path. `PUBLIC_BASE_URL` is what makes the tracking link in a local e-mail point
+at `http://localhost:3000/<slug>/#/track/<token>`.
+
 ## API Overview
 
 The backend exposes endpoints for:
