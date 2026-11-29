@@ -139,6 +139,29 @@ class TestSubmissionReceived:
         assert message.to == ["jane@example.com"]
         assert reference in message.body
         assert make_tracking_url(wsc, submission) in message.body
+        assert "Arrival:" in message.body
+        assert "Departure:" in message.body
+
+    def test_post_omits_dates_when_registration_does_not_collect_them(self, wsc):
+        wsc.registration_collect_dates = False
+        wsc.date_start = date(2027, 9, 10)
+        wsc.date_end = date(2027, 9, 12)
+        wsc.info_desk_email = INFO_DESK_EMAIL
+        wsc.save()
+
+        payload = {
+            key: value
+            for key, value in CREATE_PAYLOAD.items()
+            if key not in {"arrival_date", "departure_date"}
+        }
+        with capture_on_commit_callbacks():
+            response = self.client.post(api("submit/"), payload, format="json")
+
+        assert response.status_code == 201, response.data
+        assert len(mail.outbox) == 2
+        for message in mail.outbox:
+            assert "Arrival:" not in message.body
+            assert "Departure:" not in message.body
 
     def test_post_copies_the_organizer_without_the_tracking_link(self, wsc):
         wsc.info_desk_email = INFO_DESK_EMAIL
@@ -165,6 +188,8 @@ class TestSubmissionReceived:
         body = organizer_messages[0].body
         assert reference in body
         assert "jane@example.com" in body
+        assert "Arrival:" in body
+        assert "Departure:" in body
         assert submission.tracking_token not in body
         assert "/#/track" not in body
 

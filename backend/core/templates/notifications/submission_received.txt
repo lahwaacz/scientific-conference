@@ -5,8 +5,9 @@ received and is now waiting for review.
 
 Reference: {{ reference }}
 Title: {{ submission.abstract_title|default:"Untitled submission" }}
-Arrival: {{ submission.arrival_date }}
+{% if conference.registration_collect_dates %}Arrival: {{ submission.arrival_date }}
 Departure: {{ submission.departure_date }}
+{% endif %}
 
 You can view and edit your submission at any time through your personal
 link:

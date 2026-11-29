@@ -7,8 +7,9 @@ Participant: {{ submission.name }}
 E-mail: {{ submission.email }}
 Affiliation: {{ submission.affiliation }}
 Title: {{ submission.abstract_title|default:"Untitled submission" }}
-Arrival: {{ submission.arrival_date }}
+{% if conference.registration_collect_dates %}Arrival: {{ submission.arrival_date }}
 Departure: {{ submission.departure_date }}
+{% endif %}
 
 The participant has been sent a personal link for viewing and editing
 the submission.
