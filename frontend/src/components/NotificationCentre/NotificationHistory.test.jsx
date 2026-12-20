@@ -1,4 +1,3 @@
-import { StrictMode } from "react";
 import {
   act,
   fireEvent,
@@ -7,6 +6,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { StrictMode } from "react";
 import { fetchWithAuth } from "../../utils/api";
 import NotificationHistory from "./NotificationHistory";
 

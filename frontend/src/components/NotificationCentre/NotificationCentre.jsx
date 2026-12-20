@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import Title from "../ui/Title/Title";
+import styles from "./NotificationCentre.module.css";
 import NotificationComposer from "./NotificationComposer";
 import NotificationHistory from "./NotificationHistory";
-import styles from "./NotificationCentre.module.css";
 import NotificationSettings from "./NotificationSettings";
 
 const TABS = [
