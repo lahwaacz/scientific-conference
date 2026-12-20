@@ -24,6 +24,7 @@ from .models import (
     ConferenceManagers,
     HikingRoute,
     HikingStop,
+    Notification,
     ParticipantSubmission,
     Person,
     Session,
@@ -76,6 +77,13 @@ ADMIN_ROUTES = [
     ("delete", "admin/days/<int:pk>/delete/", None, "day"),
     ("get", "admin/badges/download/", None, None),
     ("get", "admin/program/download/", None, None),
+    ("get", "admin/notification-preferences/me/", None, None),
+    ("patch", "admin/notification-preferences/me/", {}, None),
+    ("get", "admin/notifications/", None, None),
+    ("post", "admin/notifications/preview/", {}, None),
+    ("post", "admin/notifications/send/", {}, None),
+    ("get", "admin/notifications/<int:pk>/", None, "notification"),
+    ("post", "admin/notifications/<int:pk>/resend/", {}, "notification"),
     ("patch", "admin/accommodation/", {}, None),
     ("post", "admin/accommodation/options/", {}, None),
     ("patch", "admin/accommodation/options/<int:pk>/", {}, "option"),
@@ -131,6 +139,13 @@ class ConferencePermissionTestCase(TestCase):
             conference=self.wsc, route=self.route, name="Stop"
         )
         self.person = Person.objects.create(conference=self.wsc, name="Person")
+        self.notification = Notification.objects.create(
+            conference=self.wsc,
+            kind="submission_received",
+            recipient="notify@example.com",
+            subject="Subject",
+            body="Body",
+        )
 
         self.client = APIClient()
 

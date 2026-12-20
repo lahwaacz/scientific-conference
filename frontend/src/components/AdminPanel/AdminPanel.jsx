@@ -184,6 +184,22 @@ export default function AdminPanel() {
               </p>
             </Link>
 
+            <Link
+              to="/admin-panel/notifications"
+              className={styles.adminButton}
+            >
+              <span className={styles.iconWrapper}>
+                <FontAwesomeIcon
+                  icon="fa-solid fa-bell"
+                  className={styles.adminIcon}
+                />
+              </span>
+              <h3 className={styles.buttonTitle}>Notifications</h3>
+              <p className={styles.description}>
+                Manage preferences, send emails and review delivery history
+              </p>
+            </Link>
+
             <button
               onClick={handleDownloadBadges}
               className={styles.adminButton}

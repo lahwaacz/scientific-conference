@@ -507,6 +507,16 @@ export default function EditParticipants() {
                       <small>Submitted: {formatDate(sub.submitted_at)}</small>
                     </div>
                     <div className={styles.cardActions}>
+                      <button
+                        className={styles.emailBtn}
+                        onClick={() =>
+                          navigate(
+                            `/admin-panel/notifications?submission=${sub.id}`
+                          )
+                        }
+                      >
+                        Email participant
+                      </button>
                       {sub.status === "pending" && (
                         <>
                           <button

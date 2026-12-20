@@ -73,4 +73,13 @@ describe("AdminPanel conference cue", () => {
       )
     ).toBeInTheDocument();
   });
+
+  test("links to the Notification Centre", async () => {
+    await renderAdminPanel();
+
+    const link = await screen.findByRole("link", {
+      name: /Notifications.*Manage preferences/,
+    });
+    expect(link).toHaveAttribute("href", "/admin-panel/notifications");
+  });
 });

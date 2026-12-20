@@ -111,6 +111,8 @@ Delivery runs in one of two modes, selected with `NOTIFICATIONS_DELIVERY`:
 
 Neither mode needs Redis or a broker. The `outbox` mode needs one extra long-running process (the drain); `inline` needs none.
 
+Conference managers can also send manual plain-text batches and resend pending or failed messages from the admin panel's Notification Centre; both use the same `Notification` outbox and follow `NOTIFICATIONS_DELIVERY`. These are bulk mail surfaces: no application-level throttle is configured (same convention as sign-in), so cover the manual-send and resend endpoints under `/api/<slug>/admin/notifications/` with reverse-proxy or WAF rate limiting. The `inline` mode sends a manual batch synchronously after commit, inside the request, which is convenient for development and small volumes but holds the request for every SMTP send; production deployments should use `outbox` with the drain process. No additional environment variables are needed.
+
 ### Long-Running Drain
 
 Run the **same backend image** as a second, long-lived process; do not build a second image. Override the image entrypoint (`--entrypoint python`): the default entrypoint runs `collectstatic` and `migrate`, which belong to the web container.
@@ -202,7 +204,7 @@ python manage.py send_pending_notifications
 
 The command accepts `--dry-run` (report what is due without sending), `--limit` (default `500`), `--max-seconds` (default `50`), and the long-running flags `--loop` and `--interval` (default `60`). It sends only rows that are `pending` or `retrying` and due; `sent`, `skipped`, and terminal `failed` rows are never touched automatically. Rows left in `sending` when a process dies are recovered by the lease: after two minutes the next pass returns them to `retrying`. It is safe to run repeatedly.
 
-Each message gets three attempts in its initial delivery cycle. A failed attempt schedules the next one after 60 seconds, then 120 seconds; the third failure is terminal `failed` and waits for a manual resend from the administration, which grants one further attempt (see the admin guide). A quick health check is the Django administration's Notifications page (superusers only).
+Each message gets three attempts in its initial delivery cycle. A failed attempt schedules the next one after 60 seconds, then 120 seconds; the third failure is terminal `failed` and waits for a manual resend from the conference admin panel's Notification Centre or the Django administration, which grants one further attempt (see the admin guide). A quick health check is the History tab of the Notification Centre in the conference admin panel (managers and superusers) or the Django administration's Notifications page (superusers only).
 
 A message can be delivered twice if the process dies after the mail server accepted it but before the `sent` state was stored: the lease lets the next pass send it again. Delivery is at-least-once, not exactly-once.
 
@@ -212,7 +214,7 @@ Stopping the drain loses nothing: unsent rows remain in SQLite and are sent by t
 
 ### The Publish E-mail
 
-The publish e-mail (`core/signals.py`) is a `Notification` row (`kind=submission_published`, participant only) created when a submission transitions to `approved`. It follows `NOTIFICATIONS_DELIVERY` and the same retry and resend rules as the other notifications, and every transition to `approved` creates a new row (including re-publication after an edit). Publishing no longer depends on the mail server: an SMTP outage leaves the row `pending` or `retrying` instead of failing the publish action.
+The publish e-mail (`core/signals.py`) is a `Notification` row (`kind=submission_published`, participant only) created when a submission transitions to `approved`; no organizer copy is created. It follows `NOTIFICATIONS_DELIVERY` and the same retry and resend rules as the other notifications, and every transition to `approved` creates a new row (including re-publication after an edit). Publishing no longer depends on the mail server: an SMTP outage leaves the row `pending` or `retrying` instead of failing the publish action.
 
 ## Upgrades and Backups
 

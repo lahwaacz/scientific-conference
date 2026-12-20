@@ -12,6 +12,8 @@ from .models import (
     ConferenceDay,
     HikingRoute,
     HikingStop,
+    Notification,
+    NotificationPreference,
     Participant,
     ParticipantSubmission,
     Person,
@@ -20,6 +22,7 @@ from .models import (
     Sponsor,
     Talk,
 )
+from .notifications.compose import MAX_MANUAL_RECIPIENTS
 from .registration import (
     CONFIGURATION_FIELDS,
     DATE_FIELDS,
@@ -689,3 +692,193 @@ class ConferenceInfoSerializer(serializers.ModelSerializer):
     class Meta:
         model = Conference
         fields = ["id", *ConferenceInfoWriteSerializer.Meta.fields, "year"]
+
+
+class NotificationPreferenceSerializer(serializers.Serializer):
+    """Read shape for the manager's own preference state.
+
+    ``account_email`` and ``info_desk_email`` are read-only display
+    fields (the info desk is edited in the Footer editor); missing
+    rows serialize as the virtual defaults (both flags false).
+    """
+
+    account_email = serializers.EmailField(read_only=True, allow_blank=True)
+    info_desk_email = serializers.EmailField(read_only=True, allow_blank=True)
+    notify_submission_received = serializers.BooleanField(read_only=True)
+    notify_submission_updated = serializers.BooleanField(read_only=True)
+
+
+class NotificationPreferenceWriteSerializer(serializers.Serializer):
+    """PATCH body for the manager's own preference flags.
+
+    Omitted flags keep their current value (the caller's stored row is
+    resolved from the view context: the conference plus the
+    authenticated user). A user whose account has no e-mail address
+    cannot enable either flag; both-off is always allowed so a user
+    whose e-mail disappeared can still disable.
+    """
+
+    notify_submission_received = serializers.BooleanField(required=False)
+    notify_submission_updated = serializers.BooleanField(required=False)
+
+    def validate(self, attrs):
+        user = self.context["request"].user
+        preference = NotificationPreference.objects.filter(
+            conference=self.context["conference"], user=user
+        ).first()
+        current = {
+            "notify_submission_received": bool(
+                preference and preference.notify_submission_received
+            ),
+            "notify_submission_updated": bool(
+                preference and preference.notify_submission_updated
+            ),
+        }
+        flags = {
+            "notify_submission_received": attrs.get(
+                "notify_submission_received",
+                current["notify_submission_received"],
+            ),
+            "notify_submission_updated": attrs.get(
+                "notify_submission_updated",
+                current["notify_submission_updated"],
+            ),
+        }
+        if (
+            flags["notify_submission_received"] or flags["notify_submission_updated"]
+        ) and not user.email.strip():
+            raise serializers.ValidationError(
+                "Set an email address on your account before enabling notifications."
+            )
+        return flags
+
+
+class NotificationListSerializer(serializers.ModelSerializer):
+    """History list item; deliberately omits the rendered body.
+
+    Bodies carry personal tracking links, so they are exposed only in
+    the manager-scoped detail payload. Delivery internals (dedupe key,
+    lease fields, next attempt) are never exposed.
+    """
+
+    submission = serializers.SerializerMethodField()
+    created_by = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Notification
+        fields = [
+            "id",
+            "created_at",
+            "kind",
+            "audience",
+            "recipient",
+            "subject",
+            "status",
+            "attempts",
+            "sent_at",
+            "submission",
+            "created_by",
+        ]
+
+    def get_submission(self, notification):
+        submission = notification.submission
+        if submission is None:
+            return None
+        return {"id": submission.pk, "reference": submission.participant_reference}
+
+    def get_created_by(self, notification):
+        if notification.created_by_id is None:
+            return None
+        return {
+            "id": notification.created_by_id,
+            "username": notification.created_by.username,
+        }
+
+
+class NotificationDetailSerializer(NotificationListSerializer):
+    """Detail shape: adds the rendered body and the last delivery error."""
+
+    class Meta(NotificationListSerializer.Meta):
+        fields = [
+            *NotificationListSerializer.Meta.fields,
+            "body",
+            "last_error",
+        ]
+
+
+class NotificationPreviewSerializer(serializers.Serializer):
+    """Single-recipient sample render; creates no rows."""
+
+    submission_id = serializers.IntegerField(min_value=1)
+    subject_template = serializers.CharField(trim_whitespace=False)
+    body_template = serializers.CharField(trim_whitespace=False)
+
+    def validate(self, attrs):
+        conference = self.context["conference"]
+        submission = ParticipantSubmission.objects.filter(
+            conference=conference, pk=attrs["submission_id"]
+        ).first()
+        if submission is None or not submission.email.strip():
+            raise serializers.ValidationError(
+                {
+                    "submission_id": [
+                        "Select a submission from this conference with a recorded e-mail address."
+                    ]
+                }
+            )
+        attrs["submission"] = submission
+        return attrs
+
+
+class NotificationSendSerializer(serializers.Serializer):
+    """Manual batch request body.
+
+    ``submission_ids`` must reference current-conference submissions
+    with a recorded e-mail address (any status); the templates are
+    validated by the shared renderer inside the service call, so every
+    recipient is rendered before any row exists.
+    """
+
+    batch_id = serializers.UUIDField()
+    submission_ids = serializers.ListField(
+        child=serializers.IntegerField(min_value=1),
+        allow_empty=False,
+    )
+    subject_template = serializers.CharField(trim_whitespace=False)
+    body_template = serializers.CharField(trim_whitespace=False)
+
+    def validate_submission_ids(self, value):
+        if len(value) > MAX_MANUAL_RECIPIENTS:
+            raise serializers.ValidationError(
+                f"Select at most {MAX_MANUAL_RECIPIENTS} submissions per message."
+            )
+        if len(set(value)) != len(value):
+            raise serializers.ValidationError(
+                "Duplicate submission ids are not allowed."
+            )
+        return value
+
+    def validate(self, attrs):
+        conference = self.context["conference"]
+        submissions = {
+            submission.pk: submission
+            for submission in ParticipantSubmission.objects.filter(
+                conference=conference, pk__in=attrs["submission_ids"]
+            )
+        }
+        if any(
+            submission_id not in submissions
+            or not submissions[submission_id].email.strip()
+            for submission_id in attrs["submission_ids"]
+        ):
+            raise serializers.ValidationError(
+                {
+                    "submission_ids": [
+                        "Select only submissions from this conference with a recorded e-mail address."
+                    ]
+                }
+            )
+        attrs["submissions"] = [
+            submissions[submission_id] for submission_id in attrs["submission_ids"]
+        ]
+        return attrs

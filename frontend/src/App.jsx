@@ -20,6 +20,7 @@ import Hiking from "./components/Hiking/Hiking";
 import { useConferenceExists } from "./components/hooks/useConferenceExists";
 import Landing from "./components/Landing/Landing";
 import NotFound from "./components/NotFound/NotFound";
+import NotificationCentre from "./components/NotificationCentre/NotificationCentre";
 import OAuthCallback from "./components/OAuthCallback/OAuthCallback";
 import PageLayout from "./components/PageLayout/PageLayout";
 import ParticipantsInfo from "./components/ParticipantsInfo/ParticipantsInfo";
@@ -103,6 +104,14 @@ function ConferenceApp() {
               element={
                 <ProtectedRoute>
                   <EditParticipants />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/admin-panel/notifications"
+              element={
+                <ProtectedRoute>
+                  <NotificationCentre />
                 </ProtectedRoute>
               }
             />

@@ -5,7 +5,10 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { setTestLocation } from "../../testUtils/reactRouterDomStub";
+import {
+  mockNavigate,
+  setTestLocation,
+} from "../../testUtils/reactRouterDomStub";
 import { fetchWithAuth } from "../../utils/api";
 import { isProgramDirty } from "../../utils/programRefresh";
 import EditParticipants from "./EditParticipants";
@@ -52,6 +55,7 @@ describe("EditParticipants workflows", () => {
   beforeEach(() => {
     localStorage.clear();
     fetchWithAuth.mockReset();
+    mockNavigate.mockReset();
     setTestLocation({ pathname: "/admin-panel/edit-participants", search: "" });
   });
 
@@ -292,6 +296,19 @@ describe("EditParticipants workflows", () => {
     expect(derivedCard.getByText("Full conference")).toBeInTheDocument();
     expect(derivedCard.getByText("Arrival:")).toBeInTheDocument();
     expect(derivedCard.getByText("Departure:")).toBeInTheDocument();
+  });
+
+  test("email participant deep-links to Compose with the submission id", async () => {
+    fetchWithAuth.mockResolvedValueOnce(listResponse([pendingSubmission]));
+
+    render(<EditParticipants />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Email participant" })
+    );
+
+    expect(mockNavigate).toHaveBeenCalledWith(
+      "/admin-panel/notifications?submission=11"
+    );
   });
 
   test("a ?submission= link loads the All tab and scrolls to that card", async () => {

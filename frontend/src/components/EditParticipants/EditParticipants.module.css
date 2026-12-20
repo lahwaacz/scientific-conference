@@ -379,6 +379,18 @@
   border: 2px solid var(--hover-color);
 }
 
+.emailBtn {
+  background: white;
+  color: var(--secondary-color);
+  border: 2px solid var(--secondary-color);
+}
+
+.emailBtn:hover {
+  background: var(--hover-color);
+  color: white;
+  border-color: var(--hover-color);
+}
+
 .noData {
   text-align: center;
   color: #999;

@@ -23,7 +23,14 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from core.notifications import notify_submission_received, notify_submission_updated
+from core.notifications import (
+    ManualBatchConflict,
+    notify_manual_messages,
+    notify_submission_received,
+    notify_submission_updated,
+    requeue_notifications,
+)
+from core.notifications.compose import render_manual
 
 from .models import (
     Abstract,
@@ -32,6 +39,8 @@ from .models import (
     ConferenceDay,
     HikingRoute,
     HikingStop,
+    Notification,
+    NotificationPreference,
     Participant,
     ParticipantSubmission,
     Person,
@@ -50,6 +59,12 @@ from .serializers import (
     ConferenceInfoWriteSerializer,
     HikingRouteSerializer,
     HikingStopSerializer,
+    NotificationDetailSerializer,
+    NotificationListSerializer,
+    NotificationPreferenceSerializer,
+    NotificationPreferenceWriteSerializer,
+    NotificationPreviewSerializer,
+    NotificationSendSerializer,
     ParticipantSerializer,
     ParticipantSubmissionCreateSerializer,
     ParticipantSubmissionSerializer,
@@ -1187,3 +1202,221 @@ def update_session(request, conference_slug, pk):
         return Response({"id": session.id, "chair": session.chair})
     except Session.DoesNotExist:
         return Response({"error": "Not found"}, status=404)
+
+
+# Notification Centre (manager-scoped): own preferences, manual compose,
+# history and resend. Every endpoint resolves the conference through
+# ConferenceScopedMixin and authorizes with IsConferenceManager.
+
+NOTIFICATION_HISTORY_DEFAULT_LIMIT = 100
+NOTIFICATION_HISTORY_MAX_LIMIT = 500
+
+
+class NotificationPreferenceView(ConferenceScopedMixin, generics.GenericAPIView):
+    """The manager's own organizer-notification opt-ins.
+
+    GET is side-effect free (a missing row serializes the virtual
+    defaults and never creates one); PATCH is the only preference
+    write path, always for the authenticated user's own pair.
+    """
+
+    serializer_class = NotificationPreferenceWriteSerializer
+    authentication_classes = [JWTCookieAuthentication]
+    permission_classes = [IsConferenceManager]
+    parser_classes = [JSONParser]
+
+    def get(self, request, *args, **kwargs):
+        return Response(self._payload(self._current_preference()))
+
+    def patch(self, request, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data)
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=400)
+        flags = serializer.validated_data
+        preference = self._current_preference()
+        if preference is not None or any(flags.values()):
+            preference = NotificationPreference.objects.update_or_create(
+                conference=self.conference,
+                user=request.user,
+                defaults=flags,
+            )[0]
+        return Response(self._payload(preference))
+
+    def _current_preference(self):
+        return NotificationPreference.objects.filter(
+            conference=self.conference, user=self.request.user
+        ).first()
+
+    def _payload(self, preference):
+        return NotificationPreferenceSerializer(
+            {
+                "account_email": self.request.user.email,
+                "info_desk_email": self.conference.info_desk_email,
+                "notify_submission_received": bool(
+                    preference and preference.notify_submission_received
+                ),
+                "notify_submission_updated": bool(
+                    preference and preference.notify_submission_updated
+                ),
+            }
+        ).data
+
+
+class NotificationListView(ConferenceScopedMixin, generics.ListAPIView):
+    """Conference notification history, newest first and capped.
+
+    The capped ``limit`` (default 100, max 500) is the sole paginated
+    list in the API; the response stays a plain JSON array.
+    """
+
+    serializer_class = NotificationListSerializer
+    queryset = Notification.objects.all()
+    authentication_classes = [JWTCookieAuthentication]
+    permission_classes = [IsConferenceManager]
+
+    def get_queryset(self):
+        queryset = (
+            Notification.objects.filter(conference=self.conference)
+            .select_related("submission", "submission__conference", "created_by")
+            .defer("body", "last_error")
+            .order_by("-created_at", "-pk")
+        )
+        queryset = self._filtered(queryset, "kind", Notification.KIND_CHOICES)
+        queryset = self._filtered(queryset, "status", Notification.STATUS_CHOICES)
+        return queryset[: self._limit()]
+
+    def _filtered(self, queryset, name, choices):
+        value = self.request.query_params.get(name)
+        if value is None:
+            return queryset
+        if value not in {choice for choice, _ in choices}:
+            raise ValidationError({name: [f"Unknown {name} '{value}'."]})
+        return queryset.filter(**{name: value})
+
+    def _limit(self):
+        raw = self.request.query_params.get("limit", NOTIFICATION_HISTORY_DEFAULT_LIMIT)
+        try:
+            limit = int(raw)
+        except (TypeError, ValueError) as exc:
+            raise ValidationError({"limit": ["Limit must be an integer."]}) from exc
+        if not 1 <= limit <= NOTIFICATION_HISTORY_MAX_LIMIT:
+            raise ValidationError(
+                {
+                    "limit": [
+                        f"Limit must be between 1 and {NOTIFICATION_HISTORY_MAX_LIMIT}."
+                    ]
+                }
+            )
+        return limit
+
+
+class NotificationDetailView(ConferenceScopedMixin, generics.RetrieveAPIView):
+    serializer_class = NotificationDetailSerializer
+    queryset = Notification.objects.all()
+    authentication_classes = [JWTCookieAuthentication]
+    permission_classes = [IsConferenceManager]
+
+    def get_queryset(self):
+        return (
+            super()
+            .get_queryset()
+            .select_related("submission", "submission__conference", "created_by")
+        )
+
+
+class NotificationPreviewView(ConferenceScopedMixin, generics.GenericAPIView):
+    """Sample-render one manual message; records nothing."""
+
+    serializer_class = NotificationPreviewSerializer
+    authentication_classes = [JWTCookieAuthentication]
+    permission_classes = [IsConferenceManager]
+    parser_classes = [JSONParser]
+
+    def post(self, request, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data)
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=400)
+        submission = serializer.validated_data["submission"]
+        subject, body = render_manual(
+            self.conference,
+            submission,
+            serializer.validated_data["subject_template"],
+            serializer.validated_data["body_template"],
+        )
+        return Response(
+            {"recipient": submission.email.strip(), "subject": subject, "body": body}
+        )
+
+
+class NotificationSendView(ConferenceScopedMixin, generics.GenericAPIView):
+    """Record a manual batch for delivery.
+
+    202 always means "recorded for delivery", never "sent": inline mode
+    may already have delivered (or failed) by response time, outbox mode
+    leaves the rows to the drain.
+    """
+
+    serializer_class = NotificationSendSerializer
+    authentication_classes = [JWTCookieAuthentication]
+    permission_classes = [IsConferenceManager]
+    parser_classes = [JSONParser]
+
+    def post(self, request, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data)
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=400)
+        try:
+            notifications, created = notify_manual_messages(
+                conference=self.conference,
+                submissions=serializer.validated_data["submissions"],
+                subject_template=serializer.validated_data["subject_template"],
+                body_template=serializer.validated_data["body_template"],
+                batch_id=serializer.validated_data["batch_id"],
+                created_by=request.user,
+            )
+        except ManualBatchConflict:
+            return Response(
+                {
+                    "non_field_errors": [
+                        "This batch was already recorded with different contents; use a new batch id."
+                    ]
+                },
+                status=409,
+            )
+        return Response(
+            {
+                "batch_id": str(serializer.validated_data["batch_id"]),
+                "created": created,
+                "queued": len(notifications),
+                "recipients": [
+                    notification.recipient for notification in notifications
+                ],
+            },
+            status=202,
+        )
+
+
+class NotificationResendView(ConferenceScopedMixin, APIView):
+    """Requeue one pending/failed notification for delivery."""
+
+    authentication_classes = [JWTCookieAuthentication]
+    permission_classes = [IsConferenceManager]
+    parser_classes = [JSONParser]
+
+    def post(self, request, pk, *args, **kwargs):
+        notification = get_object_or_404(
+            Notification, pk=pk, conference=self.conference
+        )
+        conflict = {
+            "non_field_errors": ["Only pending or failed notifications can be resent."]
+        }
+        if notification.status not in ("pending", "failed"):
+            return Response(conflict, status=409)
+        with transaction.atomic():
+            transitioned = requeue_notifications([notification.pk])
+        if not transitioned:
+            # A concurrent drain claimed the row between the status
+            # check and the conditional requeue.
+            return Response(conflict, status=409)
+        notification.refresh_from_db()
+        return Response(NotificationDetailSerializer(notification).data)

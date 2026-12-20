@@ -195,9 +195,11 @@ capture track     "/track/$TRACKING_TOKEN"
 ADMIN_USER=screenshots
 ADMIN_PASS=screenshots
 (cd "$BACKEND" && uv run python manage.py shell -c \
-  "from django.contrib.auth import get_user_model; U=get_user_model(); \
+  "from django.contrib.auth import get_user_model; from core.models import Conference, Notification, ParticipantSubmission; U=get_user_model(); \
    u=U.objects.filter(username='$ADMIN_USER').first() or U(username='$ADMIN_USER'); \
-   u.is_staff=True; u.is_superuser=True; u.set_password('$ADMIN_PASS'); u.save()")
+   u.is_staff=True; u.is_superuser=True; u.set_password('$ADMIN_PASS'); u.save(); \
+   c=Conference.objects.get(slug='wsc2026'); s=ParticipantSubmission.objects.filter(conference=c).order_by('pk').first(); \
+   Notification.objects.get_or_create(dedupe_key='screenshots-notification-detail', defaults={'conference': c, 'kind': 'manual', 'audience': 'participant', 'submission': s, 'recipient': s.email, 'subject': 'Details modal readability check', 'body': 'Dear participant,' + chr(10) + chr(10) + 'This is a representative plain-text notification body for visual regression.' + chr(10) + chr(10) + 'It has multiple paragraphs so the wider details dialog can be checked for comfortable line length and readability on desktop and mobile.', 'created_by': u})")
 
 # Login never echoes tokens: it sets the HttpOnly conference-jwt-access and
 # conference-jwt-refresh cookies (the SPA never reads or stores them). Capture
@@ -258,6 +260,20 @@ $PWCLI state-load "$STATE_FILE" >/dev/null
 capture admin-panel            /admin-panel
 capture admin-participants     /admin-panel/participants-info
 capture admin-edit-participants /admin-panel/edit-participants
+capture admin-notifications    /admin-panel/notifications
+
+# Open the seeded Notification details modal at desktop and mobile widths.
+$PWCLI goto "http://localhost:$FRONTEND_PORT/wsc2026/#/admin-panel/notifications" >/dev/null
+$PWCLI run-code 'async (page) => { await page.getByRole("tab", { name: "History" }).click(); await page.getByRole("button", { name: "Details" }).first().click(); await page.getByTestId("notification-body").waitFor(); }' >/dev/null
+sleep 1
+$PWCLI screenshot --filename "$OUT/admin-notification-detail.png" >/dev/null
+echo "captured admin-notification-detail"
+$PWCLI resize 390 844 >/dev/null
+sleep 1
+$PWCLI screenshot --filename "$OUT/admin-notification-detail-mobile.png" >/dev/null
+echo "captured admin-notification-detail-mobile"
+$PWCLI resize 1440 900 >/dev/null
+
 capture admin-edit-program     /admin-panel/edit-program
 capture admin-program-info     /admin-panel/edit-program/info
 capture admin-web-info         /admin-panel/edit-web-info

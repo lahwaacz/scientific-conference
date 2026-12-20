@@ -20,6 +20,7 @@ from .models import (
     HikingRoute,
     HikingStop,
     Notification,
+    NotificationPreference,
     Participant,
     ParticipantSubmission,
     Person,
@@ -176,6 +177,11 @@ class TestStr(TestCase):
 
 
 class TestIsReferenced(TestCase):
+    # Factories whose rows are metadata (see Conference.METADATA_RELATIONS):
+    # grants and preference opt-ins cascade on delete and never make the
+    # conference referenced; every other factory must.
+    METADATA_FACTORY_NAMES = frozenset({"ConferenceManagers", "NotificationPreference"})
+
     def factories(self):
         return {
             "AccommodationOption": lambda c: AccommodationOption.objects.create(
@@ -215,6 +221,12 @@ class TestIsReferenced(TestCase):
                 subject="Submission received",
                 body="Body",
             ),
+            "NotificationPreference": lambda c: NotificationPreference.objects.create(
+                conference=c,
+                user=get_user_model().objects.create_user(
+                    username=f"notified-{c.pk}", password="pw"
+                ),
+            ),
             "HikingRoute": lambda c: HikingRoute.objects.create(
                 conference=c, name="Route"
             ),
@@ -248,7 +260,7 @@ class TestIsReferenced(TestCase):
 
     def test_each_related_model_marks_the_conference_referenced(self):
         for index, (model_name, create_row) in enumerate(self.factories().items()):
-            if model_name == "ConferenceManagers":
+            if model_name in self.METADATA_FACTORY_NAMES:
                 continue
             with self.subTest(model=model_name):
                 conference = Conference.objects.create(slug=f"referenced-{index}")
@@ -256,15 +268,81 @@ class TestIsReferenced(TestCase):
 
                 self.assertTrue(conference.is_referenced())
 
-    def test_manager_grant_alone_does_not_block_deletion(self):
-        conference = Conference.objects.create(slug="membership-only")
+    def test_metadata_rows_alone_do_not_block_deletion(self):
+        conference = Conference.objects.create(slug="metadata-only")
         user = get_user_model().objects.create_user(username="member", password="pw")
         ConferenceManagers.objects.create(conference=conference, user=user)
+        preference = NotificationPreference.objects.create(
+            conference=conference, user=user
+        )
 
         self.assertFalse(conference.is_referenced())
 
         conference.delete()
         self.assertFalse(ConferenceManagers.objects.filter(user=user).exists())
+        self.assertFalse(
+            NotificationPreference.objects.filter(pk=preference.pk).exists()
+        )
+
+
+class TestNotificationPreference(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(
+            username="pref-user", password="pw"
+        )
+        self.conference = Conference.objects.create(slug="pref-conference")
+
+    def make_preference(self, conference=None, user=None, **overrides):
+        return NotificationPreference.objects.create(
+            conference=conference or self.conference,
+            user=user or self.user,
+            **overrides,
+        )
+
+    def test_both_flags_default_to_off(self):
+        preference = self.make_preference()
+
+        self.assertFalse(preference.notify_submission_received)
+        self.assertFalse(preference.notify_submission_updated)
+
+    def test_conference_user_pair_is_unique(self):
+        self.make_preference()
+
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            self.make_preference()
+
+    def test_deleting_the_user_cascades(self):
+        preference = self.make_preference()
+
+        self.user.delete()
+
+        self.assertFalse(
+            NotificationPreference.objects.filter(pk=preference.pk).exists()
+        )
+
+    def test_deleting_the_conference_cascades(self):
+        preference = self.make_preference()
+
+        self.conference.delete()
+
+        self.assertFalse(
+            NotificationPreference.objects.filter(pk=preference.pk).exists()
+        )
+
+    def test_rows_order_by_conference_slug_then_username(self):
+        other_conference = Conference.objects.create(slug="aaa-pref-conference")
+        other_user = get_user_model().objects.create_user(
+            username="aaa-user", password="pw"
+        )
+        self.make_preference()
+        self.make_preference(conference=other_conference, user=other_user)
+
+        ordered = list(NotificationPreference.objects.all())
+
+        self.assertEqual(
+            [(row.conference.slug, row.user.username) for row in ordered],
+            [("aaa-pref-conference", "aaa-user"), ("pref-conference", "pref-user")],
+        )
 
 
 class TestAbstractParticipant(TestCase):

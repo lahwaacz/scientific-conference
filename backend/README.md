@@ -85,7 +85,8 @@ At least one method must be enabled; the server refuses to start otherwise. See 
 
 ### Mail and notification environment variables
 
-Participant confirmation and publication e-mails are stored in the
+Participant confirmation, update, publication and manager-composed manual
+e-mails, plus organizer copies of submissions, are stored in the
 `Notification` table and delivered by a long-running drain process; there is
 no broker and no worker framework. See `docs/deployment.md` for the drain setup. The backend reads
 these environment variables:
@@ -121,6 +122,8 @@ The backend exposes endpoints for:
 - submission publishing,
 - schedules,
 - hiking routes and stops,
+- notification centre (manager notification preferences, manual preview/send,
+  history and resend),
 - badge and program PDF generation.
 
 Administrative endpoints are protected and require authentication.

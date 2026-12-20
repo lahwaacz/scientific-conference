@@ -113,6 +113,14 @@ class Conference(models.Model):
     def __str__(self):
         return self.slug
 
+    # Reverse relations that carry metadata rather than conference
+    # content: rows here simply cascade on delete and never block it.
+    # Manager grants are access control; notification preferences are a
+    # manager's opt-in flags — neither is content worth preserving the
+    # conference for. Everything else, including Notification outbox
+    # rows, still makes the conference referenced.
+    METADATA_RELATIONS = frozenset({"managers", "notification_preferences"})
+
     def is_referenced(self):
         """True when any row still points at this conference.
 
@@ -125,9 +133,7 @@ class Conference(models.Model):
             ).exists()
             for relation in self._meta.get_fields(include_hidden=True)
             if isinstance(relation, ForeignObjectRel)
-            # Access grants are not content: a conference whose only related
-            # rows are manager grants is still deletable (the rows cascade).
-            and relation.get_accessor_name() != "managers"
+            and relation.get_accessor_name() not in self.METADATA_RELATIONS
         )
 
     @property
@@ -875,6 +881,7 @@ class Notification(models.Model):
         ("submission_received", "Submission received"),
         ("submission_updated", "Submission updated"),
         ("submission_published", "Submission published"),
+        ("manual", "Manual message"),
     ]
     AUDIENCE_CHOICES = [
         ("participant", "Participant"),
@@ -915,6 +922,13 @@ class Notification(models.Model):
     lease_token = models.UUIDField(null=True, blank=True, editable=False)
     lease_expires_at = models.DateTimeField(null=True, blank=True)
     dedupe_key = models.CharField(max_length=128, blank=True, null=True, unique=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="created_notifications",
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     sent_at = models.DateTimeField(blank=True, null=True)
 
@@ -927,6 +941,41 @@ class Notification(models.Model):
 
     def __str__(self):
         return f"{self.kind}/{self.audience} -> {self.recipient} ({self.status})"
+
+
+class NotificationPreference(models.Model):
+    """A manager's per-conference organizer-notification opt-ins.
+
+    A row is metadata, not an access grant: eligibility still requires
+    an active superuser or a ConferenceManagers grant at event time.
+    No row means both flags are false; preferences survive a grant
+    revocation as inert data and apply again once access is restored.
+    """
+
+    conference = models.ForeignKey(
+        Conference, related_name="notification_preferences", on_delete=models.CASCADE
+    )
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        related_name="notification_preferences",
+        on_delete=models.CASCADE,
+    )
+    notify_submission_received = models.BooleanField(default=False)
+    notify_submission_updated = models.BooleanField(default=False)
+
+    class Meta:
+        verbose_name = "notification preference"
+        verbose_name_plural = "notification preferences"
+        ordering = ["conference__slug", "user__username"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["conference", "user"],
+                name="uniq_conference_notification_preference",
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.user} @ {self.conference}"
 
 
 class HikingRoute(models.Model):

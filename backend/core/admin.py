@@ -6,9 +6,8 @@ from django.db import transaction
 from django.http import HttpResponseRedirect
 from django.template.response import TemplateResponse
 from django.urls import path, reverse
-from django.utils import timezone
 
-from core.notifications import dispatch
+from core.notifications import requeue_notifications
 
 from .importing import (
     ImportFileError,
@@ -33,6 +32,7 @@ from .models import (
     HikingRoute,
     HikingStop,
     Notification,
+    NotificationPreference,
     Participant,
     ParticipantSubmission,
     Person,
@@ -106,9 +106,11 @@ class NotificationAdmin(SuperuserOnlyAdminMixin, admin.ModelAdmin):
         "conference",
         "status",
         "attempts",
+        "created_by",
     )
     list_filter = ("kind", "audience", "status", "conference")
-    search_fields = ("recipient", "subject", "body")
+    search_fields = ("recipient", "subject", "body", "created_by__username")
+    list_select_related = ("conference", "created_by")
     readonly_fields = [f.name for f in Notification._meta.fields]
     actions = ["resend"]
 
@@ -117,21 +119,41 @@ class NotificationAdmin(SuperuserOnlyAdminMixin, admin.ModelAdmin):
 
     @admin.action(description="Queue pending or failed notifications for delivery")
     def resend(self, request, queryset):
-        rows = queryset.filter(status__in=("pending", "failed"))
-        notification_ids = list(rows.values_list("pk", flat=True))
-        count = rows.update(
-            status="pending",
-            next_attempt_at=timezone.now(),
-            lease_token=None,
-            lease_expires_at=None,
+        transitioned = requeue_notifications(
+            list(queryset.values_list("pk", flat=True))
         )
-        for notification_id in notification_ids:
-            dispatch(notification_id)
         self.message_user(
             request,
-            f"Queued {count} notification(s) for delivery.",
+            f"Queued {len(transitioned)} notification(s) for delivery.",
             messages.SUCCESS,
         )
+
+
+@admin.register(NotificationPreference)
+class NotificationPreferenceAdmin(SuperuserOnlyAdminMixin, admin.ModelAdmin):
+    # Superuser inspection surface: preferences are written by the
+    # managers themselves through /api/<slug>/admin/notification-preferences/me/;
+    # only that endpoint creates or changes them (delete stays available
+    # here for support cleanup).
+    list_display = (
+        "conference",
+        "user",
+        "notify_submission_received",
+        "notify_submission_updated",
+    )
+    list_filter = (
+        "conference",
+        "notify_submission_received",
+        "notify_submission_updated",
+    )
+    search_fields = ("conference__slug", "user__username", "user__email")
+    autocomplete_fields = ("user",)
+    list_select_related = ("conference", "user")
+    ordering = ("conference__slug", "user__username")
+    readonly_fields = [f.name for f in NotificationPreference._meta.fields]
+
+    def has_add_permission(self, request):
+        return False
 
 
 @admin.register(Conference)

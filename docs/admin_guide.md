@@ -83,9 +83,9 @@ Alternatively, the server operator can run a linking command on the backend; see
 
 ## Admin Panel Overview
 
-After a successful login, the system opens the administrative panel. The panel contains six main controls:
+After a successful login, the system opens the administrative panel. The panel contains seven main controls:
 
-- Four links to administrative pages with editing and management functions.
+- Five links to administrative pages with editing and management functions, including **Notifications**.
 - Two buttons for generating documents.
 
 The administrative panel serves as the main navigation hub for all organizer tasks.
@@ -369,18 +369,18 @@ The website sends these automatic e-mails:
 - **Self-service edit.** Every successful edit through the tracking page's **Edit submission** form sends a second confirmation e-mail. When the edited submission had already been published, the e-mail states that the submission has gone back to review and that the previously published version stays online until an organizer publishes the changes again.
 - **Publication.** When an organizer publishes a submission, or publishes it again after a participant edit, the participant receives a publication confirmation. It is recorded as **Submission published** and follows the same delivery and retry rules as the other messages.
 
-The conference information desk receives its own short copy of the registration and self-service edit events. The copy goes to the **Information Desk Email** address of the conference, edited in the **Footer** subsection of **Edit Web Info** (see the **Footer Subsection** in **Edit Website Information**). It carries a short summary of the submission (the reference, the participant's name and e-mail, the submission title, and, while collected, the arrival and departure dates), but it deliberately does not contain the participant's tracking link, so the shared mailbox cannot edit submissions. When no information desk address is configured, no copy is sent.
+The short organizer copy of the registration and self-service edit events is token-free and goes to two kinds of recipients: the conference information desk when an address is configured, and any conference manager who opted in to the corresponding event in the **Notification Centre** (see below). The information desk copy goes to the **Information Desk Email** address of the conference, edited in the **Footer** subsection of **Edit Web Info** (see the **Footer Subsection** in **Edit Website Information**); a manager copy goes to the e-mail address of the manager's account. The copy carries a short summary of the submission (the reference, the participant's name and e-mail, the submission title, and, while collected, the arrival and departure dates), but it deliberately does not contain the participant's tracking link, so neither a shared mailbox nor a forwarded copy can edit submissions. Organizer copies are resolved when the event is recorded and addresses are deduplicated per organizer event, ignoring letter case: when the information desk and an enabled manager share an address, only the information desk copy is created; when two enabled managers share an address, only one copy is created, for the manager with the lower user id. Toggling a manager's preferences, changing manager grants, or changing account e-mail addresses affects future events only. When no information desk address is configured and no manager is opted in, no organizer copy is sent. The publication e-mail goes to the participant only; no organizer copy is created for it. Manual e-mails sent from the **Notification Centre** are not copied to the information desk.
 
-Nothing else is e-mailed automatically. There are no rejection notices, no schedule-change messages, no reminders, and no digest e-mails. Rejecting a registration does not send an e-mail; the optional rejection message stays on the tracking page (see **Reject a Registration**). Organizer edits in **Edit Participants and Abstracts** and the CSV import (see **Import Pre-Registered Participants** below) never trigger these e-mails either. The publication e-mail is queued through the same mechanism and recorded as **Submission published**; every transition of a submission into the published state creates it, including re-publication after a participant edit.
+Nothing else is e-mailed automatically. There are no rejection notices, no schedule-change messages, no reminders, and no digest e-mails. Rejecting a registration does not send an e-mail; the optional rejection message stays on the tracking page (see **Reject a Registration**). Organizer edits in **Edit Participants and Abstracts** and the CSV import (see **Import Pre-Registered Participants** below) never trigger these e-mails either. Conference managers can send their own plain-text e-mails from the **Notification Centre** (see below); those manual messages are composed by a person, are not copied to the information desk, and never replace these automatic messages. The publication e-mail is queued through the same mechanism and recorded as **Submission published**; every transition of a submission into the published state creates it, including re-publication after a participant edit.
 
-Every outgoing message is recorded before it is sent, and the record survives outages. The records are inspected in the Django administration, not in the conference admin panel:
+Every outgoing message is recorded before it is sent, and the record survives outages. Conference managers inspect the conference's notification history and can queue a failed message again on the **History** tab of the **Notification Centre** (see **Notification Centre** below). Superusers can also inspect and re-queue the records in the Django administration:
 
 1. Open the Django administration at `<root>admin/` (for example, `https://mmg-webapps.fjfi.cvut.cz/conference/admin/`) and sign in with a superuser account.
 2. Open **Notifications**.
 
-The list shows the creation time, the kind (submission received, submission updated, or submission published), the audience (participant or organizer), the recipient, the conference, the status, and the number of send attempts for each message. The list can be filtered by kind, audience, status, and conference, and searched by recipient, subject, and body. The records are read-only: messages cannot be composed or edited here.
+The list shows the creation time, the kind (submission received, submission updated, submission published, or manual message), the audience (participant or organizer), the recipient, the conference, the status, the number of send attempts, and the manager who sent a manual message (`created_by`) for each message. The list can be filtered by kind, audience, status, and conference, and searched by recipient, subject, and body. The Django administration list is read-only for inspection: messages cannot be composed or edited there, and manual messages are composed in the **Notification Centre**. Superusers can also inspect manager notification preferences under **Notification preferences**; those rows are read-only there and are changed only by each manager in the **Notification Centre**.
 
-A message that was never delivered can be queued again. Select its row and use the **Queue pending or failed notifications for delivery** action. The action re-queues only rows with status **Pending** or **Failed** and reports how many were queued; in the default (`outbox`) mode the drain process sends them on its next pass.
+A message that was never delivered can be queued again. Select its row and use the **Queue pending or failed notifications for delivery** action, or use the **Resend** button for the message on the **Notification Centre** **History** tab. The action re-queues only rows with status **Pending** or **Failed** and reports how many were queued; in the default (`outbox`) mode the drain process sends them on its next pass.
 
 The status of a message means:
 
@@ -393,17 +393,17 @@ The status of a message means:
 | **Failed** | Sending was given up after three attempts. The message can be re-queued. |
 | **Skipped** | The message has no recipient address, so nothing was sent. |
 
-Re-queuing keeps the message's attempt count: the action grants one further delivery attempt, and if that attempt fails the message returns to **Failed** immediately instead of starting a fresh three-attempt cycle. Fix the cause first, then re-queue again if needed.
+Re-queuing keeps the message's attempt count: the action grants one further delivery attempt, and if that attempt fails the message returns to **Failed** immediately instead of starting a fresh three-attempt cycle. Fix the cause first, then re-queue again if needed. The **Resend** button in the **Notification Centre** **History** tab behaves the same way.
 
 When a participant reports that a confirmation e-mail never arrived:
 
-1. Open the Django administration and find the row in **Notifications** by the participant's e-mail address.
-2. Check **Status**, **Attempts**, and **Last error** on the row.
-3. When the status is **Pending** or **Failed**, queue the message again with the re-queue action, or ask the server operator to run, in the backend container, the command `python manage.py send_pending_notifications`. Its useful flags are `--dry-run` (report what is due without sending), `--limit` (send at most the given number of messages), and `--max-seconds` (stop the pass early).
+1. Open the **Notification Centre** in the conference admin panel, switch to **History**, and find the message by the participant's e-mail address; superusers can alternatively open the Django administration and find the row in **Notifications**.
+2. Check **Status**, **Attempts**, and **Last error** on the row (open the message detail on the **History** tab to see **Last error**).
+3. When the status is **Pending** or **Failed**, queue the message again with the **Resend** button (or the Django administration re-queue action), or ask the server operator to run, in the backend container, the command `python manage.py send_pending_notifications`. Its useful flags are `--dry-run` (report what is due without sending), `--limit` (send at most the given number of messages), and `--max-seconds` (stop the pass early).
 4. Rows that stay **Sending** or **Retrying** need no manual intervention: a **Sending** row whose lease expired is returned to **Retrying** by the next delivery run, and a **Retrying** row is attempted again when its scheduled time arrives. Never run the command and the re-queue action at the same time for the same rows.
 5. When the status stays **Failed** after a re-queue, or when many rows are **Failed** at once, the mail server or the configured sender address (`DEFAULT_FROM_EMAIL`) is misconfigured. This is a deployment problem that the admin panel cannot fix; see the deployment guide. Nothing is lost meanwhile: the messages stay stored and can be re-queued once mail works again.
 
-> **Note:** Publication e-mails are queued like the other notifications. Publishing therefore succeeds even when the mail server is unavailable; the **Submission published** row is retried, and can be re-queued from **Notifications** if it ends **Failed**. In production this means the participant may receive the publication confirmation after a short delay.
+> **Note:** Publication e-mails are queued like the other notifications. Publishing therefore succeeds even when the mail server is unavailable; the **Submission published** row is retried, and can be re-queued from **Notifications** or from the **Notification Centre** **History** tab if it ends **Failed**. In production this means the participant may receive the publication confirmation after a short delay.
 
 ### Import Pre-Registered Participants
 
@@ -437,6 +437,44 @@ A row is treated as a duplicate, and skipped, when its e-mail address already ap
 Arrival and departure dates follow the conference's **Collect arrival and departure dates** setting (see the **Registration** subsection). While the conference collects them, the arrival-date and departure-date columns must be mapped and filled: a mapped date cell must use the `YYYY-MM-DD` format, an empty or invalid cell is a row error, and the values never fall back to the conference dates. While the conference does not collect them, the date columns are not offered for mapping and any date values in the file are ignored; every imported submission then stores the full conference date range as its stay, so both conference dates must be set.
 
 Imported submissions are **pending**, so they are not visible on the public website yet. Each one already carries its tracking link, so the personal links can be distributed to the participants right away (see **Participant Tracking Links and Self-Service Edits** above). When the time comes to show the participants and their tentative titles publicly, select the imported submissions in **Edit Participants and Abstracts** and use **Publish selected submissions**.
+
+## Notification Centre
+
+### Overview
+
+The **Notification Centre** is the conference admin panel's page for e-mail notifications. Open it from the **Notifications** card in the admin panel, or from the **Email participant** action on a submission card in **Edit Participants and Abstracts** (this opens the **Send email** tab with that submission preselected). The page belongs to the conference whose website it was opened from, so managers of one conference never see or change the notifications of another conference.
+
+The page has three tabs: **Settings**, **Send email**, and **History**. The Notification Centre is available to conference managers and superusers; it does not require the Django administration.
+
+### Settings
+
+The **Settings** tab shows the conference's **Global Information Desk** address read-only and the signed-in manager's own notification preferences.
+
+- **Global Information Desk** — the address that receives token-free organizer copies of registration and self-service edit events. It is displayed here for reference only and cannot be edited on this page; use **Edit in Edit Web Info → Footer** (or open **Edit Web Info** and its **Footer** subsection) to change the **Information Desk Email** address. When no address is configured, the tab says so.
+- **Account e-mail** — organizer copies are sent to the e-mail address of the signed-in manager's account. When the account has no e-mail address, the page warns that notifications cannot be enabled until an e-mail is set on the account; the enabling checkboxes stay disabled, and both preferences can remain off.
+- **New submission received** and **Participant updated submission** — the two automatic organizer events a manager can subscribe to. Both are off by default. Select the required events and select **Save**.
+
+The preferences are personal to the signed-in manager and conference. They are not access grants: enabling them never gives access to a conference, and revoking a manager grant stops future copies even if the preference rows remain stored. Organizer copies never contain the participant's tracking link. Changes take effect for future events only: messages already recorded for delivery keep the recipients decided when they were created.
+
+### Send email
+
+The **Send email** tab composes a plain-text e-mail to selected participants. Recipients are always the e-mail addresses stored on the selected submissions of the current conference; there is no free-text recipient field, no CC or BCC, and no attachment support.
+
+1. Select recipients in the picker. The picker lists pending, published, and rejected submissions and offers a search box (name, e-mail, participant reference) and a status filter (**All**, **Pending**, **Published**, **Rejected**). Use the checkboxes to select one or more participants, or **select all shown** to select every currently visible row. Rows without an e-mail address cannot be selected. The selected count shows how many messages will be recorded; selecting two submissions with the same e-mail address creates two messages, each with its own tracking link.
+2. Enter a **Subject** and a **Body**. Both are plain text, not HTML, and accept placeholders in the form `{{ token }}`. Available tokens are `{{ name }}`, `{{ email }}`, `{{ affiliation }}`, `{{ reference }}`, `{{ tracking_link }}`, `{{ conference_title }}`, `{{ abstract_title }}`, `{{ arrival_date }}`, and `{{ departure_date }}`. The `{{ tracking_link }}` token is allowed in the body only, not in the subject; it is the recipient's personal tracking link, so keep the message private. The arrival and departure date tokens render as `YYYY-MM-DD` only while the conference collects participant dates; otherwise they render as empty text. Unknown, malformed, or expression-like placeholders are rejected rather than left in the message.
+3. Optionally load a preset with **Resend tracking link** or **Registration reminder**. A preset fills the subject and body with an editable plain-text template; you can change it freely before sending. The placeholder buttons insert a token into the focused subject or body field (the subject palette omits `{{ tracking_link }}`).
+4. Select **Preview** to render the message for the first selected participant. The preview uses the same renderer as the real send and shows the recipient, subject, and body without recording or sending anything.
+5. Select **Send**. Confirm the dialog, which states how many messages will be recorded for delivery. The send is recorded as a batch: each selected submission gets one **Manual message** row addressed to its stored e-mail address, and every recipient gets a message rendered with their own values. Repeated attempts of the same send do not create duplicate messages; changing the recipients or the message starts a new send.
+
+The response means the messages were recorded for delivery, not that they were delivered. In the default `outbox` mode they wait for the delivery process and appear as **Pending**; in `inline` mode the batch is attempted after the database transaction commits, inside the request, so the status may already change to **Sent**, **Retrying**, or **Failed** when the send finishes. A failure is recorded on the message (see **History**) and never discards the send. Limits: at most 500 submissions per send, a single-line subject up to 200 characters (rendered), and a body up to 50,000 characters. Manual messages are sent to the selected participants only and are never copied to the information desk.
+
+### History
+
+The **History** tab shows the conference's recorded notifications, newest first: automatic participant and organizer messages and manual messages. It shows the most recent 100 messages by default, and at most 500 (a capped list, not a paginated one). Use the filters to narrow the list by kind (**Submission received**, **Submission updated**, **Submission published**, **Manual message**) and status (**Pending**, **Sending**, **Retrying**, **Sent**, **Failed**, **Skipped**).
+
+Each row shows the creation time, kind, audience, recipient, subject, status, number of attempts, submission reference, and the manager who sent a manual message (a dash for automatic messages). The list does not load message bodies. Select a row to open its detail, which shows the full rendered **Body** as plain text and the **Last error** of a failed attempt. History detail can contain a participant's personal tracking link in the body of a manual message; treat it as confidential and manager-only.
+
+A **Resend** button is offered only for messages whose status is **Pending** or **Failed**. It asks for confirmation and then queues the message again using the same rules as the Django administration re-queue action: it clears any stale lease, schedules the next attempt immediately, and keeps the original attempt count, last error, sent time, and sender. A message that already failed three times therefore gets one further attempt; if that attempt fails again, it returns to **Failed** immediately instead of starting a new three-attempt cycle. Messages that are **Sending**, **Retrying**, **Sent**, or **Skipped** cannot be resent. In `outbox` mode a resent message becomes **Pending** until the delivery process sends it; in `inline` mode the send is attempted immediately after the request commits, so the detail may already show a new status. History itself is read-only: messages cannot be edited, and new manual messages are composed in **Send email**.
 
 ## Edit Program
 

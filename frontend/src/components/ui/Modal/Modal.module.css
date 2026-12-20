@@ -13,8 +13,20 @@
   padding: 24px;
   width: 400px;
   max-width: 90%;
+  max-height: 90vh;
+  overflow-y: auto;
+  box-sizing: border-box;
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.15);
   border-radius: 8px;
+}
+
+.modal:focus {
+  outline: none;
+}
+
+.wide {
+  width: 760px;
+  max-width: 92vw;
 }
 
 .title {
@@ -48,6 +60,11 @@
 }
 .confirmBtn:hover {
   background-color: var(--primary-color);
+}
+
+.confirmBtn:disabled {
+  background-color: #aaa;
+  cursor: not-allowed;
 }
 
 .cancelBtn {

@@ -14,6 +14,12 @@ from .views import (
     HikingRouteEditView,
     HikingRouteListView,
     HikingStopEditView,
+    NotificationDetailView,
+    NotificationListView,
+    NotificationPreferenceView,
+    NotificationPreviewView,
+    NotificationResendView,
+    NotificationSendView,
     ParticipantDetailView,
     ParticipantListView,
     PersonDetailView,
@@ -147,4 +153,35 @@ urlpatterns = [
     ),
     path("admin/badges/download/", generate_badges_pdf, name="download-badges"),
     path("admin/program/download/", generate_program_pdf, name="download-program"),
+    # Notification Centre (manager-scoped)
+    path(
+        "admin/notification-preferences/me/",
+        NotificationPreferenceView.as_view(),
+        name="notification-preferences-me",
+    ),
+    path(
+        "admin/notifications/",
+        NotificationListView.as_view(),
+        name="notification-list",
+    ),
+    path(
+        "admin/notifications/preview/",
+        NotificationPreviewView.as_view(),
+        name="notification-preview",
+    ),
+    path(
+        "admin/notifications/send/",
+        NotificationSendView.as_view(),
+        name="notification-send",
+    ),
+    path(
+        "admin/notifications/<int:pk>/",
+        NotificationDetailView.as_view(),
+        name="notification-detail",
+    ),
+    path(
+        "admin/notifications/<int:pk>/resend/",
+        NotificationResendView.as_view(),
+        name="notification-resend",
+    ),
 ]

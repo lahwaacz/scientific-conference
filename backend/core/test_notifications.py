@@ -7,6 +7,7 @@ from io import StringIO
 
 import pytest
 from django.contrib import admin
+from django.contrib.auth import get_user_model
 from django.core import mail
 from django.core.mail import EmailMessage
 from django.core.management import CommandError, call_command
@@ -17,11 +18,22 @@ from rest_framework.test import APIClient
 
 from .admin import NotificationAdmin
 from .conftest import api
-from .models import Notification, ParticipantSubmission
-from .notifications import delivery, notify_submission_received
+from .models import (
+    ConferenceManagers,
+    Notification,
+    NotificationPreference,
+    ParticipantSubmission,
+)
+from .notifications import (
+    delivery,
+    notify_submission_received,
+    notify_submission_updated,
+)
 from .notifications.delivery import deliver_one
 
 pytestmark = pytest.mark.django_db
+
+User = get_user_model()
 
 CREATE_PAYLOAD = {
     "name": "Jane Doe",
@@ -890,6 +902,24 @@ class TestAdminResend:
         assert reported == ["Queued 0 notification(s) for delivery."]
         assert len(mail.outbox) == 0
 
+    def test_requeue_returns_only_deduplicated_transitioned_pks(self, wsc, settings):
+        from .notifications import requeue_notifications
+
+        settings.NOTIFICATIONS_DELIVERY = "outbox"
+        pending = make_notification(wsc, status="pending")
+        failed = make_notification(wsc, status="failed", attempts=3)
+        sent = make_notification(wsc, status="sent")
+
+        transitioned = requeue_notifications(
+            [pending.pk, pending.pk, failed.pk, sent.pk]
+        )
+
+        assert transitioned == [pending.pk, failed.pk]
+        pending.refresh_from_db()
+        failed.refresh_from_db()
+        assert pending.status == failed.status == "pending"
+        assert failed.attempts == 3
+
     def test_resend_grants_one_attempt_without_resetting_attempts(
         self, wsc, settings, monkeypatch
     ):
@@ -969,3 +999,393 @@ class TestRejectedSubmissionEdit:
         assert response.status_code == 403
         assert Notification.objects.count() == 0
         assert len(mail.outbox) == 0
+
+
+def make_manager_user(username, email="", is_superuser=False, is_active=True):
+    return User.objects.create_user(
+        username=username,
+        email=email,
+        password="pw",
+        is_superuser=is_superuser,
+        is_active=is_active,
+    )
+
+
+def grant_access(conference, user):
+    return ConferenceManagers.objects.create(conference=conference, user=user)
+
+
+def opt_in(conference, user, received=False, updated=False):
+    return NotificationPreference.objects.create(
+        conference=conference,
+        user=user,
+        notify_submission_received=received,
+        notify_submission_updated=updated,
+    )
+
+
+def organizer_rows(**filters):
+    return Notification.objects.filter(audience="organizer", **filters)
+
+
+class TestOrganizerFanoutReceived:
+    def test_opted_in_manager_receives_a_token_free_copy(self, wsc):
+        wsc.info_desk_email = INFO_DESK_EMAIL
+        wsc.save()
+        manager = make_manager_user("fan-manager", email="manager@example.com")
+        grant_access(wsc, manager)
+        opt_in(wsc, manager, received=True)
+
+        submission = make_submission(wsc)
+        with capture_on_commit_callbacks():
+            notify_submission_received(submission)
+
+        assert organizer_rows().count() == 2
+        manager_row = organizer_rows().get(recipient="manager@example.com")
+        assert manager_row.kind == "submission_received"
+        assert manager_row.status == "sent"
+        assert manager_row.created_by is None
+        assert manager_row.dedupe_key == (
+            f"submission_received:organizer:{submission.pk}:user:{manager.pk}"
+        )
+        # Organizer copies never carry the bearer tracking link.
+        assert submission.tracking_token not in manager_row.body
+        assert "/#/track" not in manager_row.body
+        assert make_reference(wsc, submission) in manager_row.body
+        assert len(mail.outbox) == 3
+
+    def test_disabled_manager_receives_no_copy(self, wsc):
+        manager = make_manager_user("fan-off", email="off@example.com")
+        grant_access(wsc, manager)
+        opt_in(wsc, manager, received=False)
+
+        submission = make_submission(wsc)
+        with capture_on_commit_callbacks():
+            notify_submission_received(submission)
+
+        assert organizer_rows().count() == 0
+        assert len(mail.outbox) == 1
+
+    def test_flags_toggle_each_event_independently(self, wsc):
+        manager = make_manager_user("fan-flags", email="flags@example.com")
+        grant_access(wsc, manager)
+        opt_in(wsc, manager, received=True)
+
+        received_submission = make_submission(wsc)
+        with capture_on_commit_callbacks():
+            notify_submission_received(received_submission)
+        assert organizer_rows().filter(recipient="flags@example.com").count() == 1
+
+        with capture_on_commit_callbacks():
+            notify_submission_updated(received_submission, was_approved=False)
+        # received-only opt-in: no updated copy.
+        assert organizer_rows().filter(recipient="flags@example.com").count() == 1
+
+    def test_info_desk_and_managers_all_receive_copies(self, wsc):
+        wsc.info_desk_email = INFO_DESK_EMAIL
+        wsc.save()
+        first = make_manager_user("fan-a", email="a@example.com")
+        second = make_manager_user("fan-b", email="b@example.com")
+        for manager in (first, second):
+            grant_access(wsc, manager)
+            opt_in(wsc, manager, received=True)
+
+        submission = make_submission(wsc)
+        with capture_on_commit_callbacks():
+            notify_submission_received(submission)
+
+        assert set(organizer_rows().values_list("recipient", flat=True)) == {
+            INFO_DESK_EMAIL,
+            "a@example.com",
+            "b@example.com",
+        }
+        assert len(mail.outbox) == 4
+
+    def test_info_desk_wins_over_a_manager_sharing_its_address(self, wsc):
+        wsc.info_desk_email = "Info@Example.com"
+        wsc.save()
+        manager = make_manager_user("fan-shadow", email="info@example.com")
+        grant_access(wsc, manager)
+        opt_in(wsc, manager, received=True)
+
+        submission = make_submission(wsc)
+        with capture_on_commit_callbacks():
+            notify_submission_received(submission)
+
+        assert organizer_rows().count() == 1
+        row = organizer_rows().get()
+        # The info desk keeps the legacy key and its (trimmed) address.
+        assert row.recipient == "Info@Example.com"
+        assert row.dedupe_key == (f"submission_received:organizer:{submission.pk}")
+
+    def test_two_managers_sharing_an_address_collapse_to_the_lowest_pk(self, wsc):
+        # Django's user manager lowercases the domain part, so the two
+        # stored addresses differ only in the local part and padding.
+        first = make_manager_user("fan-low", email="ShaRed@Example.com")
+        second = make_manager_user("fan-high", email=" shared@example.com ")
+        assert first.pk < second.pk
+        for manager in (first, second):
+            grant_access(wsc, manager)
+            opt_in(wsc, manager, received=True)
+
+        submission = make_submission(wsc)
+        with capture_on_commit_callbacks():
+            notify_submission_received(submission)
+
+        assert organizer_rows().count() == 1
+        row = organizer_rows().get()
+        assert row.recipient == "ShaRed@example.com"
+        assert row.dedupe_key == (
+            f"submission_received:organizer:{submission.pk}:user:{first.pk}"
+        )
+
+    def test_participant_and_organizer_streams_are_never_deduplicated(self, wsc):
+        wsc.info_desk_email = "JANE@example.com"
+        wsc.save()
+
+        submission = make_submission(wsc, email="jane@example.com")
+        with capture_on_commit_callbacks():
+            notify_submission_received(submission)
+
+        participant = Notification.objects.get(
+            audience="participant", kind="submission_received"
+        )
+        organizer = organizer_rows().get()
+        # The participant copy carries the tracking link; the organizer
+        # copy is token-free; both exist despite the shared address.
+        assert make_tracking_url(wsc, submission) in participant.body
+        assert submission.tracking_token not in organizer.body
+        assert Notification.objects.count() == 2
+
+    def test_repeated_hook_does_not_duplicate_rows_or_dispatch(self, wsc):
+        manager = make_manager_user("fan-repeat", email="repeat@example.com")
+        grant_access(wsc, manager)
+        opt_in(wsc, manager, received=True)
+
+        submission = make_submission(wsc)
+        with capture_on_commit_callbacks():
+            notify_submission_received(submission)
+            notify_submission_received(submission)
+
+        assert organizer_rows().filter(recipient="repeat@example.com").count() == 1
+        assert len(mail.outbox) == 2  # participant + manager, once each
+
+    def test_replay_does_not_backfill_newly_opted_in_managers(self, wsc):
+        manager = make_manager_user("fan-early", email="early@example.com")
+        grant_access(wsc, manager)
+        opt_in(wsc, manager, received=True)
+
+        submission = make_submission(wsc)
+        with capture_on_commit_callbacks():
+            notify_submission_received(submission)
+
+        late = make_manager_user("fan-late", email="late@example.com")
+        grant_access(wsc, late)
+        opt_in(wsc, late, received=True)
+        with capture_on_commit_callbacks():
+            notify_submission_received(submission)
+
+        # The second event only notifies the new opt-in; the existing
+        # rows are untouched and no backfill happens for the early one.
+        assert organizer_rows().filter(recipient="early@example.com").count() == 1
+        assert organizer_rows().filter(recipient="late@example.com").count() == 1
+
+    def test_legacy_info_desk_behavior_without_preferences(self, wsc):
+        wsc.info_desk_email = INFO_DESK_EMAIL
+        wsc.save()
+
+        submission = make_submission(wsc)
+        with capture_on_commit_callbacks():
+            notify_submission_received(submission)
+
+        # Byte-for-byte the pre-fanout behavior: one organizer row with
+        # the legacy key, subject and template.
+        assert organizer_rows().count() == 1
+        organizer = organizer_rows().get()
+        assert organizer.recipient == INFO_DESK_EMAIL
+        assert organizer.dedupe_key == (
+            f"submission_received:organizer:{submission.pk}"
+        )
+        assert organizer.subject == (
+            f"[{wsc.title}] New submission {make_reference(wsc, submission)}"
+        )
+        assert organizer.body == _render_template(
+            "submission_received_organizer.txt",
+            {
+                "conference": wsc,
+                "submission": submission,
+                "reference": make_reference(wsc, submission),
+                "info_desk_email": INFO_DESK_EMAIL,
+            },
+        )
+        assert len(mail.outbox) == 2
+
+
+def _render_template(name, context):
+    from django.template.loader import render_to_string
+
+    return render_to_string(f"notifications/{name}", context)
+
+
+class TestOrganizerFanoutEligibility:
+    def test_preference_without_a_grant_or_superuser_flag_is_inert(self, wsc):
+        manager = make_manager_user("fan-nogrant", email="nogrant@example.com")
+        opt_in(wsc, manager, received=True)
+
+        submission = make_submission(wsc)
+        with capture_on_commit_callbacks():
+            notify_submission_received(submission)
+
+        assert organizer_rows().count() == 0
+
+    def test_revoked_grant_stops_future_copies(self, wsc):
+        manager = make_manager_user("fan-revoked", email="revoked@example.com")
+        grant_access(wsc, manager)
+        opt_in(wsc, manager, received=True)
+
+        first_submission = make_submission(wsc)
+        with capture_on_commit_callbacks():
+            notify_submission_received(first_submission)
+        assert organizer_rows().count() == 1
+
+        ConferenceManagers.objects.filter(conference=wsc, user=manager).delete()
+        second_submission = make_submission(wsc)
+        with capture_on_commit_callbacks():
+            notify_submission_received(second_submission)
+        assert organizer_rows().count() == 1  # unchanged
+
+    def test_other_conference_preferences_and_grants_are_excluded(self, wsc, other):
+        manager = make_manager_user("fan-foreign", email="foreign@example.com")
+        grant_access(other, manager)
+        # Preference for the OTHER conference must not fire for wsc.
+        opt_in(other, manager, received=True)
+
+        submission = make_submission(wsc)
+        with capture_on_commit_callbacks():
+            notify_submission_received(submission)
+        assert organizer_rows(conference=wsc).count() == 0
+
+        # And a wsc preference for a manager of the other conference.
+        local = make_manager_user("fan-misplaced", email="misplaced@example.com")
+        grant_access(other, local)
+        opt_in(wsc, local, received=True)
+        foreign_submission = make_submission(wsc)
+        with capture_on_commit_callbacks():
+            notify_submission_received(foreign_submission)
+        assert organizer_rows(conference=wsc).count() == 0
+
+    def test_inactive_user_is_skipped(self, wsc):
+        manager = make_manager_user(
+            "fan-inactive", email="inactive@example.com", is_active=False
+        )
+        grant_access(wsc, manager)
+        opt_in(wsc, manager, received=True)
+
+        submission = make_submission(wsc)
+        with capture_on_commit_callbacks():
+            notify_submission_received(submission)
+
+        assert organizer_rows().count() == 0
+
+    def test_superuser_opt_in_needs_no_grant(self, wsc):
+        manager = make_manager_user(
+            "fan-super", email="super@example.com", is_superuser=True
+        )
+        opt_in(wsc, manager, received=True)
+
+        submission = make_submission(wsc)
+        with capture_on_commit_callbacks():
+            notify_submission_received(submission)
+
+        assert organizer_rows().filter(recipient="super@example.com").count() == 1
+
+    def test_blank_account_email_is_skipped_without_fallback(self, wsc):
+        manager = make_manager_user("fan-blank", email="   ")
+        grant_access(wsc, manager)
+        opt_in(wsc, manager, received=True)
+
+        submission = make_submission(wsc)
+        with capture_on_commit_callbacks():
+            notify_submission_received(submission)
+
+        assert organizer_rows().count() == 0
+        # No fallback to the submission or a Person e-mail.
+        assert not Notification.objects.exclude(recipient=submission.email).exists()
+
+
+class TestOrganizerFanoutUpdated:
+    def test_opted_in_manager_receives_update_copies(self, wsc):
+        wsc.info_desk_email = INFO_DESK_EMAIL
+        wsc.save()
+        manager = make_manager_user("fan-upd", email="upd@example.com")
+        grant_access(wsc, manager)
+        opt_in(wsc, manager, updated=True)
+
+        submission = make_submission(wsc)
+        with capture_on_commit_callbacks():
+            notify_submission_updated(submission, was_approved=False)
+
+        assert organizer_rows().count() == 2
+        for row in organizer_rows():
+            assert row.kind == "submission_updated"
+            # No dedupe: every edit notifies again.
+            assert row.dedupe_key is None
+            assert submission.tracking_token not in row.body
+            assert "/#/track" not in row.body
+        assert len(mail.outbox) == 3
+
+        with capture_on_commit_callbacks():
+            notify_submission_updated(submission, was_approved=False)
+        assert organizer_rows().count() == 4
+
+    def test_updated_event_ignores_the_received_flag(self, wsc):
+        manager = make_manager_user("fan-rx", email="rx@example.com")
+        grant_access(wsc, manager)
+        opt_in(wsc, manager, received=True)
+
+        submission = make_submission(wsc)
+        with capture_on_commit_callbacks():
+            notify_submission_updated(submission, was_approved=True)
+
+        assert organizer_rows().filter(recipient="rx@example.com").count() == 0
+
+    def test_snapshot_survives_later_changes(self, wsc):
+        manager = make_manager_user("fan-snap", email="snap@example.com")
+        grant_access(wsc, manager)
+        opt_in(wsc, manager, received=True)
+
+        submission = make_submission(wsc)
+        with capture_on_commit_callbacks():
+            notify_submission_received(submission)
+        row = organizer_rows().get()
+
+        # Later preference, grant and e-mail changes leave the queued
+        # row exactly as it was recorded.
+        manager.email = "moved@example.com"
+        manager.save()
+        NotificationPreference.objects.filter(conference=wsc, user=manager).update(
+            notify_submission_received=False
+        )
+        ConferenceManagers.objects.filter(conference=wsc, user=manager).delete()
+
+        row.refresh_from_db()
+        assert row.recipient == "snap@example.com"
+        assert row.status == "sent"
+
+
+class TestPublishedHasNoOrganizerCopy:
+    def test_publish_notifies_only_the_participant(self, wsc):
+        wsc.info_desk_email = INFO_DESK_EMAIL
+        wsc.save()
+        manager = make_manager_user("fan-pub", email="pub@example.com")
+        grant_access(wsc, manager)
+        opt_in(wsc, manager, received=True, updated=True)
+
+        submission = make_submission(wsc)
+        with capture_on_commit_callbacks():
+            submission.publish()
+
+        assert Notification.objects.count() == 1
+        assert Notification.objects.get().kind == "submission_published"
+        assert organizer_rows().count() == 0
+        assert len(mail.outbox) == 1

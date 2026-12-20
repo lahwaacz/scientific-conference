@@ -7,6 +7,7 @@ marker is visible" so any scoping regression fails loudly.
 
 import shutil
 import subprocess
+import uuid
 from datetime import date, time
 from types import SimpleNamespace
 
@@ -23,8 +24,11 @@ from .models import (
     AccommodationOption,
     Conference,
     ConferenceDay,
+    ConferenceManagers,
     HikingRoute,
     HikingStop,
+    Notification,
+    NotificationPreference,
     Participant,
     ParticipantSubmission,
     Person,
@@ -136,6 +140,13 @@ def make_conference_data(conference, mark):
         departure_date=date(2026, 9, 12),
         status="approved",
     )
+    notification = Notification.objects.create(
+        conference=conference,
+        kind="submission_received",
+        recipient=f"speaker.{mark.lower()}@example.com",
+        subject=f"Subject {mark}",
+        body=f"Body {mark}",
+    )
     return SimpleNamespace(
         day=day,
         extra_day=extra_day,
@@ -150,6 +161,7 @@ def make_conference_data(conference, mark):
         route=route,
         stop=stop,
         submission=submission,
+        notification=notification,
     )
 
 
@@ -212,6 +224,12 @@ EXPECTED_ROUTE_TAILS = frozenset(
         "admin/days/<int:pk>/delete/",
         "admin/badges/download/",
         "admin/program/download/",
+        "admin/notification-preferences/me/",
+        "admin/notifications/",
+        "admin/notifications/preview/",
+        "admin/notifications/send/",
+        "admin/notifications/<int:pk>/",
+        "admin/notifications/<int:pk>/resend/",
     }
 )
 
@@ -250,6 +268,7 @@ class TestGetRouteMatrix(ConferencePairTestCase):
             "admin/submissions/",
             "admin/talks/unscheduled/",
             "admin/sessions/",
+            "admin/notifications/",
         ]
 
     def test_json_gets_return_only_own_conference_data(self):
@@ -357,6 +376,30 @@ UNKNOWN_SLUG_MATRIX = [
     ("delete", "admin/days/1/delete/", None),
     ("get", "admin/badges/download/", None),
     ("get", "admin/program/download/", None),
+    ("get", "admin/notification-preferences/me/", None),
+    (
+        "patch",
+        "admin/notification-preferences/me/",
+        {"notify_submission_received": True},
+    ),
+    ("get", "admin/notifications/", None),
+    (
+        "post",
+        "admin/notifications/preview/",
+        {"submission_id": 1, "subject_template": "S", "body_template": "B"},
+    ),
+    (
+        "post",
+        "admin/notifications/send/",
+        {
+            "batch_id": str(uuid.uuid4()),
+            "submission_ids": [1],
+            "subject_template": "S",
+            "body_template": "B",
+        },
+    ),
+    ("get", "admin/notifications/1/", None),
+    ("post", "admin/notifications/1/resend/", None),
 ]
 
 
@@ -447,6 +490,77 @@ class TestCrossConferencePkAccess(ConferencePairTestCase):
         response = self.client.delete(api(f"admin/days/{day_pk}/delete/", slug=SLUG_B))
         self.assertEqual(response.status_code, 404)
         self.assertTrue(ConferenceDay.objects.filter(pk=day_pk).exists())
+
+    def test_notification_detail_and_resend_under_wrong_slug_404(self):
+        notification_pk = self.a.notification.pk
+        self.assertEqual(
+            self.client.get(
+                api(f"admin/notifications/{notification_pk}/", slug=SLUG_B)
+            ).status_code,
+            404,
+        )
+        response = self.client.post(
+            api(f"admin/notifications/{notification_pk}/resend/", slug=SLUG_B)
+        )
+        self.assertEqual(response.status_code, 404)
+        self.a.notification.refresh_from_db()
+        self.assertEqual(self.a.notification.status, "pending")
+
+    def test_notification_send_and_preview_reject_foreign_submission_ids(self):
+        response = self.client.post(
+            api("admin/notifications/send/", slug=SLUG_B),
+            {
+                "batch_id": str(uuid.uuid4()),
+                "submission_ids": [self.a.submission.pk],
+                "subject_template": "Hello",
+                "body_template": "Hi {{ name }}",
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("submission_ids", response.json())
+        self.assertFalse(
+            Notification.objects.filter(kind="manual").exists(),
+        )
+
+        response = self.client.post(
+            api("admin/notifications/preview/", slug=SLUG_B),
+            {
+                "submission_id": self.a.submission.pk,
+                "subject_template": "Hello",
+                "body_template": "Hi",
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("submission_id", response.json())
+
+    def test_notification_preferences_are_per_conference(self):
+        manager = User.objects.create_user(
+            username="iso-manager", email="iso-manager@example.com", password="pw"
+        )
+        ConferenceManagers.objects.create(conference=self.conf_b, user=manager)
+        client = APIClient()
+        token = RefreshToken.for_user(manager)
+        client.credentials(HTTP_AUTHORIZATION=f"Bearer {token.access_token}")
+
+        enabled = client.patch(
+            api("admin/notification-preferences/me/", slug=SLUG_B),
+            {"notify_submission_received": True},
+            format="json",
+        )
+        self.assertEqual(enabled.status_code, 200)
+
+        # The grant is for B only: A stays forbidden, and no preference
+        # row exists for the A pair.
+        self.assertEqual(
+            client.get(
+                api("admin/notification-preferences/me/", slug=SLUG_A)
+            ).status_code,
+            403,
+        )
+        preference = NotificationPreference.objects.get(user=manager)
+        self.assertEqual(preference.conference, self.conf_b)
 
     def test_hiking_route_edit_under_wrong_slug_404(self):
         route_id = self.a.route.pk
