@@ -9,13 +9,14 @@ vi.mock("../../utils/api", async () => ({
 
 /**
  * The editor PATCHes /api/conference-info/edit/ as multipart FormData so a
- * replacement venue photo can be attached. venue_text and
- * venue_map_embed_url are always sent; venue_photo is appended only when a
+ * replacement venue photo can be attached. venue_text, venue_map_embed_url
+ * and venue_travel_text are always sent; venue_photo is appended only when a
  * new file is selected (an absent key keeps the existing photo).
  */
 const mergedInfo = {
   venue_text: "The winter school takes place in Děčín.",
   venue_map_embed_url: "https://www.google.com/maps/embed?pb=fake",
+  venue_travel_text: "Take **trolleybus 59** from the airport.",
   venue_photo: "/media/conferences/wsc2026-venue.jpg",
 };
 
@@ -78,7 +79,20 @@ describe("EditWebInfoVenue venue editing", () => {
     expect(body.get("venue_map_embed_url")).toBe(
       "https://www.google.com/maps/embed?pb=fake"
     );
+    expect(body.get("venue_travel_text")).toBe(
+      "Take **trolleybus 59** from the airport."
+    );
     expect(body.has("venue_photo")).toBe(false);
+  });
+
+  test("shows the travel guide field and previews its markdown", async () => {
+    await renderLoaded();
+
+    expect(
+      screen.getByDisplayValue("Take **trolleybus 59** from the airport.")
+    ).toBeInTheDocument();
+    const bold = screen.getByText("trolleybus 59");
+    expect(bold.tagName).toBe("STRONG");
   });
 
   test("save appends the selected venue photo file to FormData", async () => {

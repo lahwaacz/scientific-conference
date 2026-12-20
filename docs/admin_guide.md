@@ -709,7 +709,7 @@ Sponsor names are always plain text. Logos are scaled to fit within a maximum he
 
 ### Venue Subsection
 
-Use the **Venue** subsection to update the venue description, the optional venue photo, and the embedded map. The venue description supports Markdown formatting (headings, lists, emphasis, links); it is rendered as formatted text on the public Venue page and in the editor's live preview. This description is independent of the footer's **Venue Text** (see **Footer Subsection**), which is a separate plain-text field. The venue photo is shown on the public Venue page between the description and the map.
+Use the **Venue** subsection to update the venue description, the optional venue photo, the embedded map, and the travel guide shown below the map. The venue description and the travel guide support Markdown formatting (headings, lists, emphasis, links); both are rendered as formatted text on the public Venue page and in the editor's live preview. The travel guide field is displayed under the map on the public Venue page; leave it empty to hide that section. The venue description is independent of the footer's **Venue Text** (see **Footer Subsection**), which is a separate plain-text field. The venue photo is shown on the public Venue page between the description and the map.
 
 1. Open the **Venue** subsection.
 2. Modify the relevant input fields.

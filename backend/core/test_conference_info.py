@@ -18,7 +18,7 @@ from .models import AccommodationOption, Conference
 SLUG_A = "wsc2026-test"
 SLUG_B = "wsc2027-test"
 
-# id + 17 web fields + 8 logistics fields + derived year.
+# id + 21 web fields + 8 logistics fields + derived year.
 INFO_PAYLOAD_KEYS = frozenset(
     {
         "id",
@@ -40,6 +40,7 @@ INFO_PAYLOAD_KEYS = frozenset(
         "poster_url",
         "info_desk_email",
         "venue_map_embed_url",
+        "venue_travel_text",
         "copyright_text",
         "program_text",
         "title",
@@ -92,7 +93,7 @@ class TestConferenceInfoEndpoint(InfoTestCase):
         self.client.get(api("conference-info/", slug=SLUG_B))
         self.assertEqual(Conference.objects.count(), before)
 
-    def test_payload_has_exactly_the_30_payload_keys(self):
+    def test_payload_has_exactly_the_31_payload_keys(self):
         for slug in (SLUG_A, SLUG_B):
             with self.subTest(slug=slug):
                 response = self.client.get(api("conference-info/", slug=slug))
@@ -137,6 +138,21 @@ class TestConferenceInfoEndpoint(InfoTestCase):
         payload = self.client.get(api("conference-info/")).json()
         self.assertEqual(payload["venue_text"], "Venue-page-only text")
         self.assertEqual(payload["footer_venue_text"], "Footer-only venue blurb")
+
+    def test_venue_travel_text_persists_independently_of_venue_text(self):
+        staff = self.superuser_client()
+        travel = "## Travelling from the airport\n\nTake **trolleybus 59**."
+        response = staff.patch(
+            api("conference-info/edit/"),
+            {"venue_travel_text": travel},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 200)
+
+        payload = self.client.get(api("conference-info/")).json()
+        self.assertEqual(payload["venue_travel_text"], travel)
+        self.assertNotEqual(payload["venue_travel_text"], payload["venue_text"])
+        self.assertEqual(response.json()["venue_travel_text"], travel)
 
     def test_write_serializer_persists_logistics_but_ignores_year(self):
         staff = self.superuser_client()

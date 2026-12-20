@@ -76,6 +76,7 @@ class Conference(models.Model):
         blank=True,
         default="https://www.google.com/maps/embed?pb=!1m14!1m8!1m3!1d1280.3159498589002!2d14.416798000000002!3d50.074455!3m2!1i1024!2i768!4f13.1!3m3!1m2!1s0x470b94f4244a8a5f%3A0xcd7ab24cf4bcbdc7!2sTrojanova%20339%2F13%2C%20120%2000%20Nov%C3%A9%20M%C4%9Bsto%2C%20Czechia!5e0!3m2!1sen!2sus!4v1791310756815!5m2!1sen!2sus",
     )
+    venue_travel_text = models.TextField(blank=True)
     copyright_text = models.CharField(
         max_length=200, blank=True, default="©2025 MMG, FNSPE CTU in Prague"
     )

@@ -212,6 +212,7 @@ class ConferenceAdmin(SuperuserOnlyAdminMixin, admin.ModelAdmin):
             {
                 "fields": (
                     "venue_text",
+                    "venue_travel_text",
                     "footer_venue_text",
                     "conference_office_text",
                     "venue_map_embed_url",

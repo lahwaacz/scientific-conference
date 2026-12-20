@@ -43,6 +43,12 @@ export default function Venue() {
                   />
                 </div>
               )}
+              {info?.venue_travel_text && (
+                <Markdown
+                  text={info.venue_travel_text}
+                  className={styles.travelText}
+                />
+              )}
             </div>
           </div>
         </div>

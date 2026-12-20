@@ -85,6 +85,39 @@ describe("Venue", () => {
     expect(screen.queryByText(/\*\*/)).not.toBeInTheDocument();
   });
 
+  test("renders venue_travel_text markdown below the map", async () => {
+    globalThis.fetch.mockResolvedValue(
+      jsonOf({
+        ...venuePayload,
+        venue_travel_text: "Take **trolleybus 59** from the airport.",
+      })
+    );
+
+    render(<Venue />);
+
+    const bold = await screen.findByText("trolleybus 59");
+    expect(bold.tagName).toBe("STRONG");
+
+    const map = screen.getByTitle("Venue map");
+    expectBefore(map, bold);
+    // Raw markdown syntax must not show up as literal characters.
+    expect(screen.queryByText(/\*\*/)).not.toBeInTheDocument();
+  });
+
+  test("renders no travel section when venue_travel_text is empty", async () => {
+    globalThis.fetch.mockResolvedValue(
+      jsonOf({ ...venuePayload, venue_travel_text: "" })
+    );
+
+    render(<Venue />);
+
+    const map = await screen.findByTitle("Venue map");
+    expect(map).toBeInTheDocument();
+    expect(
+      screen.queryByText("The winter school takes place in Děčín.")
+    ).toBeInTheDocument();
+  });
+
   test("renders nothing for an empty venue_text", async () => {
     globalThis.fetch.mockResolvedValue(
       jsonOf({ ...venuePayload, venue_text: "", venue_photo: null })

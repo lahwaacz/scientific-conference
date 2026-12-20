@@ -668,6 +668,7 @@ class ConferenceInfoWriteSerializer(serializers.ModelSerializer):
             "poster_url",
             "info_desk_email",
             "venue_map_embed_url",
+            "venue_travel_text",
             "copyright_text",
             "program_text",
         ]

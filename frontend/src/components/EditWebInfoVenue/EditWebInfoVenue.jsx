@@ -41,6 +41,7 @@ export default function EditWebInfoVenue() {
       const fd = new FormData();
       fd.append("venue_text", form.venue_text ?? "");
       fd.append("venue_map_embed_url", form.venue_map_embed_url ?? "");
+      fd.append("venue_travel_text", form.venue_travel_text ?? "");
       // Absent key = keep the existing photo.
       if (venuePhotoFile) fd.append("venue_photo", venuePhotoFile);
 
@@ -130,6 +131,19 @@ export default function EditWebInfoVenue() {
                   placeholder="https://www.google.com/maps/embed?pb=..."
                 />
               </div>
+
+              <div className={styles.field}>
+                <label>Travel guide (shown below the map)</label>
+                <small className={styles.hint}>
+                  Markdown formatting is supported
+                </small>
+                <textarea
+                  name="venue_travel_text"
+                  rows={12}
+                  value={form.venue_travel_text || ""}
+                  onChange={handleChange}
+                />
+              </div>
             </section>
 
             {error && <p className={styles.error}>{error}</p>}
@@ -150,6 +164,7 @@ export default function EditWebInfoVenue() {
 
           {(form.venue_text ||
             form.venue_map_embed_url ||
+            form.venue_travel_text ||
             form.venue_photo ||
             venuePhotoFile) && (
             <section className={styles.section} style={{ marginTop: 40 }}>
@@ -178,6 +193,13 @@ export default function EditWebInfoVenue() {
                   allowFullScreen=""
                   loading="lazy"
                   title="Venue map"
+                />
+              )}
+
+              {form.venue_travel_text && (
+                <Markdown
+                  text={form.venue_travel_text}
+                  className={styles.previewText}
                 />
               )}
             </section>

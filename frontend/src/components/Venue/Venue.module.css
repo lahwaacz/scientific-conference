@@ -46,6 +46,16 @@
   height: clamp(260px, 50vw, 400px);
 }
 
+.travelText {
+  font-family: var(--font-main);
+  font-size: clamp(14px, 1.8vw, 18px);
+  color: var(--text-color);
+  width: 100%;
+  margin-top: clamp(20px, 4vw, 35px);
+  font-weight: 400;
+  letter-spacing: 0.5px;
+}
+
 .fadeIn {
   opacity: 0;
   animation: fadeInAnim 0.4s ease forwards;
