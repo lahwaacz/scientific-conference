@@ -35,33 +35,40 @@ export default function Accommodation() {
               />
             )}
             <div className={styles.options}>
-              {data.options.map((option) => (
-                <div key={option.id} className={styles.option}>
-                  {option.photo && (
-                    <img
-                      src={buildMediaUrl(option.photo)}
-                      alt={option.name}
-                      className={styles.photo}
-                    />
-                  )}
-                  <div className={styles.optionInfo}>
-                    <a
-                      href={option.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className={styles.optionName}
-                    >
-                      {option.name}
-                    </a>
-                    {option.description && (
-                      <Markdown
-                        text={option.description}
-                        className={styles.optionDesc}
+              {data.options.map((option) => {
+                const Card = option.url ? "a" : "div";
+                const linkProps = option.url
+                  ? {
+                      href: option.url,
+                      target: "_blank",
+                      rel: "noopener noreferrer",
+                    }
+                  : {};
+                return (
+                  <Card
+                    key={option.id}
+                    className={styles.option}
+                    {...linkProps}
+                  >
+                    {option.photo && (
+                      <img
+                        src={buildMediaUrl(option.photo)}
+                        alt={option.name}
+                        className={styles.photo}
                       />
                     )}
-                  </div>
-                </div>
-              ))}
+                    <div className={styles.optionInfo}>
+                      <span className={styles.optionName}>{option.name}</span>
+                      {option.description && (
+                        <Markdown
+                          text={option.description}
+                          className={styles.optionDesc}
+                        />
+                      )}
+                    </div>
+                  </Card>
+                );
+              })}
             </div>
           </div>
         )}
