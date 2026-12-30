@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import ReactCrop from "react-image-crop";
+import { ReactCrop } from "react-image-crop";
 import "react-image-crop/dist/ReactCrop.css";
 import { cropToSquareFile, defaultSquareCrop } from "../../utils/imageCrop.js";
 import { useLockBodyScroll } from "../hooks/useLockBodyScroll";
@@ -140,8 +140,8 @@ export default function PhotoCropModal({ file, onApply, onCancel }) {
             <ReactCrop
               className={styles.cropRoot}
               crop={crop}
-              // react-image-crop v11 always reports the first argument in
-              // px and the second in %, regardless of the crop prop's unit
+              // react-image-crop always reports the first argument in px
+              // and the second in %, regardless of the crop prop's unit
               // (ReactCrop.tsx passes convertToPixelCrop/convertToPercent
               // Crop). Take the percent crop so the stored selection
               // survives resizes.
