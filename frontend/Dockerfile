@@ -37,7 +37,7 @@ RUN npm run build
 ## =========================================
 ## Stage 2: Serve static files + proxy API requests with nginx
 ## =========================================
-FROM ghcr.io/nginx/nginx-unprivileged:1.31.11-alpine3.24-slim@sha256:41186d0f4620ce732fbd36d2119ddc33df5b8e608cebbda849bf46ffbbfa2eaa AS runner
+FROM ghcr.io/nginx/nginx-unprivileged:1.31.11-alpine3.24-slim@sha256:cc3bcf44f7965b903393e26c316d84b253471d26e62a85cb9c99d27e6f5a547c AS runner
 
 # Switch to root for the following RUN and COPY
 USER root
